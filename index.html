@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planning — Projets / Tâches / Actions</title>
+<!--
+  Widget Grist « Planning » (Projets → Tâches → Actions, vue Gantt).
+  Installation : dans Grist, Ajouter un widget → Personnalisé →
+  coller l'URL de ce fichier, puis accorder l'accès « Document entier ».
+  Le widget lit les tables ITEMS, CATEGORIE et Intervenants du document hôte.
+  Ouvert hors Grist, il n'affiche aucune donnée (aucune donnée embarquée).
+-->
+<script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
+<style>
+  :root{
+    --tree-w: 420px;
+    --border:#e3e6ea;
+    --muted:#6b7280;
+    --c-en-cours:#2f80ed;
+    --c-attente:#f2994a;
+    --c-programmer:#9aa5b1;
+    --c-retard:#eb5757;
+    --c-termine:#27ae60;
+    --c-erreur:#9b51e0;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;display:flex;flex-direction:column;
+    font:13px/1.4 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#1f2937;background:#fff;
+  }
+  header{
+    display:flex;align-items:center;gap:16px;flex-wrap:wrap;
+    padding:8px 14px;border-bottom:1px solid var(--border);background:#fff;
+  }
+  h1{font-size:15px;margin:0;white-space:nowrap}
+  #legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--muted)}
+  .leg{display:inline-flex;align-items:center;gap:4px}
+  .dot{width:9px;height:9px;border-radius:50%;display:inline-block}
+  #status{font-size:11px;color:var(--muted)}
+  #refresh{
+    margin-left:auto;border:1px solid var(--border);background:#fff;border-radius:6px;
+    padding:4px 10px;font-size:12px;cursor:pointer;color:#374151;
+  }
+  #refresh:hover{background:#f3f4f6}
+  #banner{
+    display:none;background:#fff7ed;color:#9a3412;font-size:12px;
+    padding:6px 14px;border-bottom:1px solid #fed7aa;
+  }
+  #scroll{flex:1;overflow:auto;position:relative}
+  /* ---- axe temporel (en-tête collant) ---- */
+  #axis{
+    position:sticky;top:0;z-index:20;display:flex;background:#fff;
+    border-bottom:1px solid var(--border);height:36px;
+  }
+  #axis .tree-h{
+    width:var(--tree-w);flex:none;padding:10px 12px;font-weight:600;font-size:12px;
+    color:#374151;border-right:1px solid var(--border);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  #axis .time-h{flex:1;position:relative}
+  .ticklabel{
+    position:absolute;top:0;bottom:0;padding:10px 0 0 5px;font-size:11px;color:var(--muted);
+    border-left:1px solid var(--border);white-space:nowrap;overflow:hidden;
+  }
+  .todaylabel{
+    position:absolute;top:2px;transform:translateX(-50%);z-index:5;
+    background:#eb5757;color:#fff;font-size:9px;font-weight:600;
+    padding:1px 5px;border-radius:8px;white-space:nowrap;
+  }
+  /* ---- lignes ---- */
+  .section{
+    background:#f1f5f9;font-weight:600;font-size:12px;color:#334155;
+    padding:6px 12px;border-bottom:1px solid var(--border);
+  }
+  .row{display:flex;border-bottom:1px solid #f0f2f5;min-height:48px}
+  .row:hover{background:#f8fafc}
+  .row.projet{background:#f8fafc}
+  .row.projet:hover{background:#f1f5f9}
+  .tree{
+    width:var(--tree-w);flex:none;display:flex;gap:6px;align-items:flex-start;
+    padding:7px 10px 7px 0;border-right:1px solid var(--border);overflow:hidden;
+  }
+  .toggle{
+    width:14px;flex:none;text-align:center;cursor:pointer;color:var(--muted);
+    user-select:none;font-size:11px;line-height:18px;
+  }
+  .icon{flex:none;line-height:18px}
+  .txt{flex:1;min-width:0}
+  .line1{display:flex;align-items:center;gap:6px;min-width:0}
+  .title{
+    font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    cursor:pointer;
+  }
+  .title:hover{text-decoration:underline}
+  .row.projet .title{font-weight:700}
+  .badge{
+    flex:none;font-size:9px;font-weight:600;color:#fff;padding:1px 6px;border-radius:8px;
+    white-space:nowrap;
+  }
+  .line2{
+    display:flex;gap:10px;flex-wrap:wrap;font-size:11px;color:var(--muted);margin-top:2px;
+  }
+  .chip{
+    display:inline-flex;align-items:center;justify-content:center;
+    width:18px;height:18px;border-radius:50%;background:#e0e7ff;color:#3730a3;
+    font-size:9px;font-weight:700;
+  }
+  .time{flex:1;position:relative;min-height:48px}
+  .tick{position:absolute;top:0;bottom:0;width:1px;background:#eef1f4}
+  .today{position:absolute;top:0;bottom:0;border-left:2px dashed rgba(235,87,87,.55);z-index:3}
+  .bar{
+    position:absolute;top:50%;transform:translateY(-50%);height:14px;border-radius:4px;
+    min-width:3px;z-index:2;box-shadow:0 1px 2px rgba(0,0,0,.15);overflow:hidden;
+  }
+  .bar .fill{height:100%;background:rgba(0,0,0,.25)}
+  .milestone{
+    position:absolute;top:50%;width:12px;height:12px;transform:translate(-50%,-50%) rotate(45deg);
+    border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.3);z-index:2;border-radius:2px;
+  }
+  .empty{padding:30px;text-align:center;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <h1>🗓️ Planning</h1>
+  <div id="legend"></div>
+  <span id="status"></span>
+  <button id="refresh" title="Recharger les données">↻ Actualiser</button>
+</header>
+<div id="banner"></div>
+<div id="scroll">
+  <div id="axis">
+    <div class="tree-h">Élément (Projets → Tâches → Actions, du 1er au dernier)</div>
+    <div class="time-h" id="axis-time"></div>
+  </div>
+  <div id="rows"></div>
+</div>
+
+<script>
+"use strict";
+
+/* ==========================================================================
+   Mode démo (hors Grist) : aucune donnée embarquée.
+   Le widget lit les tables ITEMS, CATEGORIE et Intervenants du document
+   Grist hôte via grist.docApi (accès « Document entier » requis).
+   ========================================================================== */
+const SAMPLE = {items: [], cats: [], inter: []};
+
+/* ==========================================================================
+   Utilitaires
+   ========================================================================== */
+const ETAT_COLORS = {
+  "En cours":    "#2f80ed",
+  "En attente":  "#f2994a",
+  "A programmer":"#9aa5b1",
+  "En retard":   "#eb5757",
+  "Terminé":     "#27ae60",
+  "Erreur":      "#9b51e0"
+};
+const etatColor = e => ETAT_COLORS[e] || "#9aa5b1";
+
+const fmtDateUTC   = new Intl.DateTimeFormat("fr-FR",{day:"2-digit",month:"2-digit",year:"numeric",timeZone:"UTC"});
+const fmtDateParis = new Intl.DateTimeFormat("fr-FR",{day:"2-digit",month:"2-digit",year:"numeric",timeZone:"Europe/Paris"});
+const fmtDTParis   = new Intl.DateTimeFormat("fr-FR",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",timeZone:"Europe/Paris"});
+const fmtMonth     = new Intl.DateTimeFormat("fr-FR",{month:"short",year:"2-digit",timeZone:"UTC"});
+const fmtWeek      = new Intl.DateTimeFormat("fr-FR",{weekday:"short",day:"numeric",month:"short",timeZone:"UTC"});
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num = v => (v===null||v===undefined||v==="") ? null : Number(v);
+
+function toArray(v){
+  if (v===null||v===undefined||v==="") return [];
+  if (Array.isArray(v)) return v;
+  if (typeof v === "string"){
+    try { const p = JSON.parse(v); return Array.isArray(p) ? p : []; }
+    catch(e){ return []; }
+  }
+  return [v];
+}
+
+/* Convertit le format « colonnes » de fetchTable ({id:[], Col:[]}) en lignes.
+   Accepte aussi le format REST ({records:[{id,fields}]}). */
+function tableToRows(t){
+  if (!t) return [];
+  if (Array.isArray(t.records)) return t.records.map(r => Object.assign({id:r.id}, r.fields));
+  const cols = Object.keys(t).filter(k => Array.isArray(t[k]));
+  const n = (t.id || []).length;
+  const rows = [];
+  for (let i=0;i<n;i++){
+    const r = {};
+    for (const c of cols) r[c] = t[c][i];
+    rows.push(r);
+  }
+  return rows;
+}
+
+function withTimeout(p, ms){
+  return Promise.race([p, new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")), ms))]);
+}
+
+/* ==========================================================================
+   État global
+   ========================================================================== */
+let DATA = {items:[], cats:[], interById:{}};
+let MODEL = {rows:[], children:{}, byId:{}};
+let collapsed = new Set();
+let DEMO = true;
+
+const rowsEl   = document.getElementById("rows");
+const axisTime = document.getElementById("axis-time");
+const legendEl = document.getElementById("legend");
+const statusEl = document.getElementById("status");
+const bannerEl = document.getElementById("banner");
+
+/* ==========================================================================
+   Chargement des données
+   ========================================================================== */
+function setData(items, cats, inter){
+  DATA.items = items;
+  DATA.cats  = cats;
+  DATA.interById = {};
+  (inter||[]).forEach(p=>{
+    const nom = p.Nom_complet || [p.Prenom, p.Nom].filter(Boolean).join(" ") || ("#"+p.id);
+    const initiales = (((p.Prenom||"")[0]||"") + ((p.Nom||"")[0]||"")).toUpperCase();
+    DATA.interById[p.id] = {nom, initiales};
+  });
+}
+
+async function load(){
+  statusEl.textContent = "Chargement…";
+  try{
+    if (window.parent === window || !window.grist) throw new Error("hors Grist");
+    await grist.ready({requiredAccess: "full"});
+    const [tItems, tCats, tInter] = await withTimeout(Promise.all([
+      grist.docApi.fetchTable("ITEMS"),
+      grist.docApi.fetchTable("CATEGORIE"),
+      grist.docApi.fetchTable("Intervenants")
+    ]), 8000);
+    setData(tableToRows(tItems), tableToRows(tCats), tableToRows(tInter));
+    DEMO = false;
+    bannerEl.style.display = "none";
+  }catch(err){
+    console.warn("Widget Planning — mode démo :", err);
+    setData(SAMPLE.items, SAMPLE.cats, SAMPLE.inter);
+    DEMO = true;
+    bannerEl.style.display = "block";
+    bannerEl.textContent = "Widget Planning pour Grist : ouvrez-le dans votre document Grist (widget personnalisé avec l'accès « Document entier ») pour afficher le planning des tables ITEMS, CATEGORIE et Intervenants.";
+  }
+  statusEl.textContent = "";
+  render();
+}
+
+/* ==========================================================================
+   Construction du modèle hiérarchique
+   Projets (triés du 1er au dernier) → descendants (Tâches → Actions…),
+   puis éléments sans projet. Tri chronologique à chaque niveau.
+   ========================================================================== */
+function buildModel(){
+  const cats = {};
+  DATA.cats.forEach(c => cats[c.id] = c);
+
+  const items = DATA.items.map(r=>({
+    id: r.id,
+    titre: r.Titre || "",
+    description: r.Description || "",
+    cat: cats[r.Type] || {Categorie:"", Icone:"•"},
+    debut:     num(r.Debut),      // DateTime (Europe/Paris)
+    echeance:  num(r.Echeance),    // Date (minuit UTC)
+    termine:   num(r.Termine_le), // DateTime
+    etat: r.Etat || "A programmer",
+    prog: num(r.Progession),
+    duree: num(r.Duree_h_),
+    pere: toArray(r.Pere),
+    delegation: toArray(r.Delegation)
+  }));
+
+  const byId = {};
+  items.forEach(it => byId[it.id] = it);
+
+  const children = {};
+  const roots = [];
+  items.forEach(it=>{
+    const validParents = it.pere.filter(p => byId[p]);
+    if (validParents.length === 0) roots.push(it);
+    else validParents.forEach(p => (children[p] = children[p] || []).push(it));
+  });
+
+  const startOf = it => it.debut ?? it.echeance ?? it.termine ?? null;
+  const sortKey = it => startOf(it) ?? Number.MAX_SAFE_INTEGER;
+  const cmp = (a,b) =>
+    sortKey(a) - sortKey(b) ||
+    ((a.echeance ?? Infinity) - (b.echeance ?? Infinity)) ||
+    a.id - b.id;
+
+  Object.values(children).forEach(arr => arr.sort(cmp));
+  roots.sort(cmp);
+
+  // Accessibles depuis une racine (pour détecter les cycles orphelins)
+  const reachable = new Set();
+  const stack = roots.slice();
+  while (stack.length){
+    const it = stack.pop();
+    if (reachable.has(it.id)) continue;
+    reachable.add(it.id);
+    (children[it.id] || []).forEach(c => stack.push(c));
+  }
+  const leftovers = items.filter(it => !reachable.has(it.id));
+
+  const projects = roots.filter(r => r.cat.Categorie === "Projet");
+  const orphans  = roots.filter(r => r.cat.Categorie !== "Projet");
+
+  const rows = [];
+  const visited = new Set();
+  function walk(it, depth, section){
+    if (visited.has(it.id)) return;
+    visited.add(it.id);
+    rows.push({it, depth, section});
+    if (!collapsed.has(it.id)){
+      (children[it.id] || []).forEach(c => walk(c, depth+1, section));
+    }
+  }
+  projects.forEach(p => walk(p, 0, "projets"));
+  orphans.forEach(o => walk(o, 0, "sans"));
+  leftovers.forEach(l => walk(l, 0, "sans"));
+
+  return {rows, children, byId};
+}
+
+/* ==========================================================================
+   Échelle de temps
+   ========================================================================== */
+function computeRange(rows){
+  const today = Date.now()/1000;
+  let min = Infinity, max = -Infinity;
+  rows.forEach(({it})=>{
+    [it.debut, it.echeance, it.termine].forEach(t=>{
+      if (t !== null){ min = Math.min(min,t); max = Math.max(max,t); }
+    });
+  });
+  if (min === Infinity){ min = today; max = today; }
+  min = Math.min(min, today);
+  max = Math.max(max, today);
+  if (min === max){ min -= 7*86400; max += 7*86400; }
+  const pad = (max - min) * 0.04;
+  return {min: min - pad, max: max + pad};
+}
+
+const pctOf = (t, range) => (t - range.min) / (range.max - range.min) * 100;
+
+function buildTicks(range){
+  const ticks = [];
+  const days = (range.max - range.min) / 86400;
+  if (days <= 70){
+    // Ticks hebdomadaires alignés sur les lundis (le 05/01/1970 était un lundi)
+    let t = Math.ceil(range.min / 86400) * 86400;
+    while ((t/86400) % 7 !== 4) t += 86400;
+    for (; t <= range.max; t += 7*86400){
+      ticks.push({t, label: fmtWeek.format(new Date(t*1000))});
+    }
+  } else {
+    // Ticks mensuels (débuts de mois UTC)
+    const d = new Date(range.min * 1000);
+    let y = d.getUTCFullYear(), m = d.getUTCMonth();
+    for(;;){
+      const t = Date.UTC(y, m, 1) / 1000;
+      if (t > range.max) break;
+      if (t >= range.min) ticks.push({t, label: fmtMonth.format(new Date(t*1000))});
+      if (++m > 11){ m = 0; y++; }
+    }
+  }
+  return ticks;
+}
+
+/* Géométrie de la barre d'un élément :
+   Début → Échéance (ou Terminé le, ou Début + Durée). */
+function barGeom(it, range){
+  const span = range.max - range.min;
+  const s = it.debut ?? it.echeance ?? it.termine;
+  if (s === null) return null;
+  let e = it.termine ?? it.echeance ??
+          (it.debut !== null ? it.debut + Math.max(it.duree || 0, 1) * 3600 : null);
+  if (e === null || e < s) e = s;
+  const milestone = (e === s);
+  const cs = Math.max(s, range.min);
+  const ce = Math.min(e, range.max);
+  return {
+    milestone,
+    pct:   pctOf(s, range),
+    left:  pctOf(cs, range),
+    width: milestone ? 0 : Math.max(pctOf(ce, range) - pctOf(cs, range), 0.5)
+  };
+}
+
+/* ==========================================================================
+   Rendu
+   ========================================================================== */
+function datesTxt(it){
+  const parts = [];
+  if (it.debut !== null && it.echeance !== null)
+    parts.push("du " + fmtDateParis.format(new Date(it.debut*1000)) +
+               " au " + fmtDateUTC.format(new Date(it.echeance*1000)));
+  else if (it.echeance !== null)
+    parts.push("échéance " + fmtDateUTC.format(new Date(it.echeance*1000)));
+  else if (it.debut !== null)
+    parts.push("début " + fmtDateParis.format(new Date(it.debut*1000)));
+  else if (it.termine !== null)
+    parts.push("terminé le " + fmtDTParis.format(new Date(it.termine*1000)));
+  else
+    parts.push("sans date");
+  if (it.termine !== null && it.debut !== null)
+    parts.push("terminé le " + fmtDateParis.format(new Date(it.termine*1000)));
+  return parts.join(" · ");
+}
+
+function buildTip(it, prog){
+  const lines = [];
+  lines.push((it.cat.Icone || "") + " " + it.titre);
+  if (it.debut !== null)    lines.push("Début : " + fmtDTParis.format(new Date(it.debut*1000)));
+  if (it.echeance !== null) lines.push("Échéance : " + fmtDateUTC.format(new Date(it.echeance*1000)));
+  if (it.termine !== null)  lines.push("Terminé le : " + fmtDTParis.format(new Date(it.termine*1000)));
+  lines.push("État : " + it.etat + (it.prog !== null || it.termine ? " (" + prog + " %)" : ""));
+  if (it.duree) lines.push("Durée : " + it.duree + " h");
+  const noms = it.delegation.map(id => DATA.interById[id]).filter(Boolean).map(p=>p.nom);
+  if (noms.length) lines.push("Délégation : " + noms.join(", "));
+  if (it.description) lines.push("", it.description.slice(0, 300));
+  return lines.join("\n");
+}
+
+function rowHtml(entry, range, ticks, todayPct){
+  const {it, depth} = entry;
+  const kids = MODEL.children[it.id] || [];
+  const hasKids = kids.length > 0;
+  const isProj = it.cat.Categorie === "Projet";
+  const color = etatColor(it.etat);
+  const prog = it.termine ? 100 : Math.max(0, Math.min(100, Math.round((it.prog ?? 0) * 100)));
+  const g = barGeom(it, range);
+
+  const tickHtml = ticks.map(t =>
+    '<div class="tick" style="left:' + pctOf(t.t, range).toFixed(3) + '%"></div>').join("");
+  const todayHtml = '<div class="today" style="left:' + todayPct.toFixed(3) + '%"></div>';
+
+  let barHtml = "";
+  if (g){
+    const tip = esc(buildTip(it, prog));
+    if (g.milestone){
+      barHtml = '<div class="milestone" style="left:' + g.pct.toFixed(3) +
+        '%;background:' + color + '" title="' + tip + '"></div>';
+    } else {
+      barHtml = '<div class="bar" style="left:' + g.left.toFixed(3) + "%;width:" +
+        g.width.toFixed(3) + "%;background:" + color + '" title="' + tip + '">' +
+        '<div class="fill" style="width:' + prog + '%"></div></div>';
+    }
+  }
+
+  const delegHtml = it.delegation
+    .map(id => DATA.interById[id]).filter(Boolean)
+    .map(p => '<span class="chip" title="' + esc(p.nom) + '">' + esc(p.initiales) + "</span>")
+    .join("");
+
+  const progTxt = (it.prog !== null || it.termine) ? "<span>" + prog + " %</span>" : "";
+  const dureeTxt = it.duree ? "<span>" + it.duree + " h</span>" : "";
+
+  return '<div class="row' + (isProj ? " projet" : "") + '" data-id="' + it.id + '">' +
+    '<div class="tree" style="padding-left:' + (8 + depth*18) + 'px">' +
+      '<span class="toggle" data-toggle="' + it.id + '">' +
+        (hasKids ? (collapsed.has(it.id) ? "▸" : "▾") : "") + "</span>" +
+      '<span class="icon">' + (it.cat.Icone || "•") + "</span>" +
+      '<div class="txt">' +
+        '<div class="line1">' +
+          '<span class="title" data-open="' + it.id + '" title="Cliquer pour sélectionner dans Grist">' +
+            esc(it.titre) + "</span>" +
+          '<span class="badge" style="background:' + color + '">' + esc(it.etat) + "</span>" +
+        "</div>" +
+        '<div class="line2"><span>' + esc(datesTxt(it)) + "</span>" +
+          progTxt + dureeTxt + delegHtml +
+        "</div>" +
+      "</div>" +
+    "</div>" +
+    '<div class="time">' + tickHtml + todayHtml + barHtml + "</div>" +
+  "</div>";
+}
+
+function renderLegend(){
+  const counts = {};
+  DATA.items.forEach(r=>{
+    const e = r.Etat || "A programmer";
+    counts[e] = (counts[e] || 0) + 1;
+  });
+  legendEl.innerHTML = Object.keys(ETAT_COLORS)
+    .filter(e => counts[e])
+    .map(e => '<span class="leg"><span class="dot" style="background:' + ETAT_COLORS[e] +
+      '"></span>' + esc(e) + " (" + counts[e] + ")</span>")
+    .join("");
+}
+
+function render(){
+  MODEL = buildModel();
+  const rows = MODEL.rows;
+  const range = computeRange(rows);
+  const ticks = buildTicks(range);
+  const todayPct = pctOf(Date.now()/1000, range);
+
+  renderLegend();
+
+  // Axe temporel
+  axisTime.innerHTML =
+    ticks.map(t => '<div class="ticklabel" style="left:' + pctOf(t.t, range).toFixed(3) +
+      '%">' + esc(t.label) + "</div>").join("") +
+    '<div class="todaylabel" style="left:' + todayPct.toFixed(3) + '%">auj.</div>';
+
+  // Lignes, avec en-têtes de section
+  const SECTIONS = {
+    projets: "🗂️ Projets — du premier au dernier",
+    sans:    "📌 Éléments sans projet"
+  };
+  const counts = {projets:0, sans:0};
+  rows.forEach(r => counts[r.section]++);
+
+  let html = "", lastSection = null;
+  rows.forEach(entry=>{
+    if (entry.section !== lastSection){
+      const n = counts[entry.section];
+      html += '<div class="section">' + SECTIONS[entry.section] + " (" + n +
+        " élément" + (n > 1 ? "s" : "") + ")</div>";
+      lastSection = entry.section;
+    }
+    html += rowHtml(entry, range, ticks, todayPct);
+  });
+  rowsEl.innerHTML = html || '<div class="empty">Aucun élément à afficher.</div>';
+}
+
+/* ==========================================================================
+   Interactions
+   ========================================================================== */
+rowsEl.addEventListener("click", ev=>{
+  const t = ev.target.closest("[data-toggle]");
+  if (t){
+    const id = Number(t.dataset.toggle);
+    if (collapsed.has(id)) collapsed.delete(id); else collapsed.add(id);
+    render();
+    return;
+  }
+  const o = ev.target.closest("[data-open]");
+  if (o && !DEMO && window.grist){
+    try { grist.setCursorPos({rowId: Number(o.dataset.open)}); }
+    catch(e){ console.warn("setCursorPos:", e); }
+  }
+});
+
+document.getElementById("refresh").addEventListener("click", load);
+window.addEventListener("focus", ()=>{ if (!DEMO) load(); });
+setInterval(()=>{ if (!DEMO) load(); }, 60000);
+
+load();
+</script>
+</body>
+</html>
