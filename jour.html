@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jour J — éléments du jour</title>
+<!--
+  Widget Grist « Jour J » : les éléments concernés par le jour J (aujourd'hui),
+  classés par ordre d'avancement (progression croissante).
+
+  Règles d'affichage :
+  - En retard   : échéance dépassée (avant J) et élément non terminé.
+  - Aujourd'hui : élément non terminé dont le jour J se situe entre son Début
+                  et son Échéance (bornes incluses) — même logique que votre
+                  widget calendrier. Sans Début : seulement si l'échéance
+                  est aujourd'hui. Sans Échéance : actif depuis son Début.
+  - Tri         : progression croissante (les moins avancés en premier),
+                  puis échéance.
+  - Les éléments terminés et sans date sont comptés en note de bas de page.
+
+  Clic sur un élément : ouvre sa fiche d'édition (équivalent barre Espace).
+
+  Installation : dans Grist, Ajouter un widget → Personnalisé → coller l'URL
+  de ce fichier, table ITEMS, accès « Document entier ».
+  Ouvert hors Grist, il affiche des données FICTIVES de démonstration.
+-->
+<script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
+<style>
+  :root{
+    --border:#e3e6ea;
+    --muted:#6b7280;
+    --c-retard:#eb5757;
+    --c-jour:#0e9f6e;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;display:flex;flex-direction:column;
+    font:13px/1.45 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#1f2937;background:#fff;
+  }
+  header{
+    display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+    padding:10px 14px;border-bottom:1px solid var(--border);background:#fff;
+  }
+  h1{font-size:15px;margin:0;white-space:nowrap}
+  #period{font-size:12px;color:var(--muted);white-space:nowrap;text-transform:capitalize}
+  #summary{display:flex;gap:10px;flex-wrap:wrap;font-size:12px}
+  .chip-sum{
+    display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:10px;
+    background:#f3f4f6;font-weight:600;white-space:nowrap;
+  }
+  #refresh{
+    margin-left:auto;border:1px solid var(--border);background:#fff;border-radius:6px;
+    padding:4px 10px;font-size:12px;cursor:pointer;color:#374151;
+  }
+  #refresh:hover{background:#f3f4f6}
+  #banner{
+    display:none;background:#eff6ff;color:#1e40af;font-size:12px;
+    padding:6px 14px;border-bottom:1px solid #bfdbfe;
+  }
+  #content{flex:1;overflow:auto;padding:14px;max-width:980px;width:100%;margin:0 auto}
+  .group{margin-bottom:22px}
+  .group h2{
+    display:flex;align-items:center;gap:8px;font-size:13px;margin:0 0 8px;
+    padding-bottom:5px;border-bottom:2px solid var(--c);
+  }
+  .group h2 .count{
+    font-size:11px;font-weight:700;color:#fff;background:var(--c);
+    border-radius:9px;padding:1px 8px;
+  }
+  .group h2 .hours{margin-left:auto;font-size:11px;font-weight:500;color:var(--muted)}
+  .item{
+    display:block;border:1px solid var(--border);border-left:4px solid var(--c);
+    border-radius:8px;padding:8px 12px;margin-bottom:8px;cursor:pointer;
+    background:#fff;
+  }
+  .item:hover{background:#f8fafc;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+  .top{display:flex;align-items:center;gap:7px;min-width:0}
+  .icon{flex:none}
+  .title{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .badge{
+    flex:none;margin-left:auto;font-size:9px;font-weight:600;color:#fff;
+    padding:1px 7px;border-radius:8px;white-space:nowrap;
+  }
+  .meta{
+    display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--muted);margin-top:3px;
+  }
+  .when{font-weight:600;color:var(--c)}
+  .chain{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+  .people{display:inline-flex;gap:3px}
+  .chip{
+    display:inline-flex;align-items:center;justify-content:center;
+    width:18px;height:18px;border-radius:50%;background:#e0e7ff;color:#3730a3;
+    font-size:9px;font-weight:700;
+  }
+  .bar-prog{
+    flex:none;width:60px;height:6px;border-radius:3px;background:#e5e7eb;
+    align-self:center;overflow:hidden;
+  }
+  .bar-prog > div{height:100%;background:var(--c)}
+  .footnote{font-size:11px;color:var(--muted);padding:4px 2px}
+  .empty{text-align:center;color:var(--muted);padding:40px 20px;font-size:14px}
+  .empty .big{font-size:30px;display:block;margin-bottom:8px}
+</style>
+</head>
+<body>
+<header>
+  <h1>📅 Jour J</h1>
+  <span id="period"></span>
+  <div id="summary"></div>
+  <button id="refresh" title="Recharger les données">↻ Actualiser</button>
+</header>
+<div id="banner"></div>
+<div id="content"></div>
+
+<script>
+"use strict";
+
+/* ==========================================================================
+   Utilitaires
+   ========================================================================== */
+const DAY = 86400;
+const esc = s => String(s ?? "").replace(/[&<>"']/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num = v => (v===null||v===undefined||v==="") ? null : Number(v);
+
+function toArray(v){
+  if (v===null||v===undefined||v==="") return [];
+  if (Array.isArray(v)) return v;
+  if (typeof v === "string"){
+    try { const p = JSON.parse(v); return Array.isArray(p) ? p : []; }
+    catch(e){ return []; }
+  }
+  return [v];
+}
+
+function tableToRows(t){
+  if (!t) return [];
+  if (Array.isArray(t.records)) return t.records.map(r => Object.assign({id:r.id}, r.fields));
+  const cols = Object.keys(t).filter(k => Array.isArray(t[k]));
+  const n = (t.id || []).length;
+  const rows = [];
+  for (let i=0;i<n;i++){
+    const r = {};
+    for (const c of cols) r[c] = t[c][i];
+    rows.push(r);
+  }
+  return rows;
+}
+
+function withTimeout(p, ms){
+  return Promise.race([p, new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")), ms))]);
+}
+
+/* Jour calendaire à Paris, en minuit UTC (convention des colonnes Date Grist). */
+function parisDayOf(ts){
+  const p = new Intl.DateTimeFormat("en-CA",{
+    timeZone:"Europe/Paris", year:"numeric", month:"2-digit", day:"2-digit"
+  }).format(new Date(ts*1000));
+  const [y,m,d] = p.split("-").map(Number);
+  return Date.UTC(y, m-1, d) / 1000;
+}
+function parisTodayUTC(){ return parisDayOf(Date.now()/1000); }
+
+/* Colonne Date Grist = minuit UTC du jour choisi : jour calendaire UTC. */
+function dateColToDay(ts){
+  const d = new Date(ts*1000);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 1000;
+}
+
+const fmtDateUTC = new Intl.DateTimeFormat("fr-FR",{day:"2-digit",month:"2-digit",year:"numeric",timeZone:"UTC"});
+const fmtDayFull = new Intl.DateTimeFormat("fr-FR",{weekday:"long",day:"numeric",month:"long",year:"numeric",timeZone:"UTC"});
+const fmtHours = new Intl.NumberFormat("fr-FR",{maximumFractionDigits:1});
+
+function relLabel(diff){
+  if (diff === 0) return "auj.";
+  if (diff === 1) return "demain";
+  if (diff === -1) return "hier";
+  if (diff > 1) return "dans " + diff + " j";
+  return "dépassé de " + (-diff) + " j";
+}
+
+/* ==========================================================================
+   Données de démonstration FICTIVES (hors Grist), calées sur le jour J.
+   ========================================================================== */
+function demoData(){
+  const t = parisTodayUTC();
+  const D  = n => t + n*DAY;
+  const DT = (n,h) => t + n*DAY + h*3600;
+  return {
+    items: [
+      {id:1, Titre:"Projet exemple Horizon", Type:1, Echeance:D(20), Debut:DT(-15,9), Termine_le:null, Pere:null, Etat:"En cours", Progession:0.25, Duree_h_:0, Delegation:[1]},
+      {id:2, Titre:"Valider le devis du fournisseur", Type:2, Echeance:D(0), Debut:DT(-2,9), Termine_le:null, Pere:"[1]", Etat:"En cours", Progession:0.6, Duree_h_:2, Delegation:[1,2]},
+      {id:3, Titre:"Préparer la réunion de chantier", Type:3, Echeance:D(0), Debut:DT(0,8), Termine_le:null, Pere:"[2]", Etat:"En attente", Progession:0, Duree_h_:1, Delegation:[2]},
+      {id:4, Titre:"Relire le compte rendu", Type:8, Echeance:D(3), Debut:DT(-1,9), Termine_le:null, Pere:"[2]", Etat:"En cours", Progession:0.3, Duree_h_:0.5, Delegation:[1]},
+      {id:5, Titre:"Envoyer le courrier recommandé", Type:7, Echeance:D(-1), Debut:DT(-2,9), Termine_le:null, Pere:null, Etat:"En attente", Progession:0, Duree_h_:0.5, Delegation:[2]},
+      {id:6, Titre:"Relancer le transporteur", Type:6, Echeance:D(-3), Debut:DT(-4,14), Termine_le:null, Pere:null, Etat:"En cours", Progession:0.8, Duree_h_:0.25, Delegation:[2]},
+      {id:7, Titre:"Archiver les documents", Type:8, Echeance:D(0), Debut:DT(-1,9), Termine_le:DT(0,10), Pere:null, Etat:"Terminé", Progession:1, Duree_h_:1, Delegation:[]},
+      {id:8, Titre:"Ranger l'atelier", Type:8, Echeance:null, Debut:null, Termine_le:null, Pere:null, Etat:"A programmer", Progession:null, Duree_h_:0, Delegation:[]},
+      {id:9, Titre:"Planifier la visite technique", Type:4, Echeance:D(6), Debut:null, Termine_le:null, Pere:null, Etat:"A programmer", Progession:null, Duree_h_:1, Delegation:[]}
+    ],
+    cats: [
+      {id:1,Categorie:"Projet",Icone:"🗂️"},{id:2,Categorie:"Tâche",Icone:"✅"},
+      {id:3,Categorie:"Action",Icone:"🎯"},{id:4,Categorie:"Réunion",Icone:"👥"},
+      {id:5,Categorie:"Courriel",Icone:"✉️"},{id:6,Categorie:"Téléphone",Icone:"☎️"},
+      {id:7,Categorie:"Lettre",Icone:"💌"},{id:8,Categorie:"Note",Icone:"📝"},
+      {id:9,Categorie:"Présentation",Icone:"📊"},{id:10,Categorie:"Tableau",Icone:"📈"}
+    ],
+    inter: [
+      {id:1, Nom:"Durand", Prenom:"Camille"},
+      {id:2, Nom:"Benali", Prenom:"Karim"}
+    ]
+  };
+}
+
+/* ==========================================================================
+   État global
+   ========================================================================== */
+let DATA = {items:[], cats:[], interById:{}};
+let DEMO = true;
+
+const contentEl = document.getElementById("content");
+const periodEl  = document.getElementById("period");
+const summaryEl = document.getElementById("summary");
+const bannerEl  = document.getElementById("banner");
+
+function setData(items, cats, inter){
+  DATA.items = items;
+  DATA.cats  = cats;
+  DATA.interById = {};
+  (inter||[]).forEach(p=>{
+    const nom = p.Nom_complet || [p.Prenom, p.Nom].filter(Boolean).join(" ") || ("#"+p.id);
+    const initiales = (((p.Prenom||"")[0]||"") + ((p.Nom||"")[0]||"")).toUpperCase();
+    DATA.interById[p.id] = {nom, initiales};
+  });
+}
+
+async function load(){
+  try{
+    if (window.parent === window || !window.grist) throw new Error("hors Grist");
+    await grist.ready({requiredAccess: "full"});
+    const [tItems, tCats, tInter] = await withTimeout(Promise.all([
+      grist.docApi.fetchTable("ITEMS"),
+      grist.docApi.fetchTable("CATEGORIE"),
+      grist.docApi.fetchTable("Intervenants")
+    ]), 8000);
+    setData(tableToRows(tItems), tableToRows(tCats), tableToRows(tInter));
+    DEMO = false;
+    bannerEl.style.display = "none";
+  }catch(err){
+    console.warn("Widget Jour J — mode démo :", err);
+    const d = demoData();
+    setData(d.items, d.cats, d.inter);
+    DEMO = true;
+    bannerEl.style.display = "block";
+    bannerEl.textContent = "Mode démo : données FICTIVES affichées. Dans Grist (widget personnalisé, accès « Document entier »), ce widget affiche les éléments concernés par le jour J, triés par avancement.";
+  }
+  render();
+}
+
+/* ==========================================================================
+   Classification du jour J
+   ========================================================================== */
+const GROUPS = [
+  {key:"retard", title:"🔴 En retard",  color:"var(--c-retard)"},
+  {key:"jour",   title:"📅 Aujourd'hui", color:"var(--c-jour)"}
+];
+
+function classify(){
+  const cats = {};
+  DATA.cats.forEach(c => cats[c.id] = c);
+  const today = parisTodayUTC();
+
+  const items = DATA.items.map(r=>({
+    id: r.id,
+    titre: r.Titre || "",
+    description: r.Description || "",
+    cat: cats[r.Type] || {Categorie:"", Icone:"•"},
+    echDay: r.Echeance != null ? dateColToDay(num(r.Echeance)) : null,
+    debDay: r.Debut != null ? parisDayOf(num(r.Debut)) : null,
+    termine: r.Termine_le != null && r.Termine_le !== "",
+    termineDay: (r.Termine_le != null && r.Termine_le !== "") ? parisDayOf(num(r.Termine_le)) : null,
+    etat: r.Etat || "A programmer",
+    prog: num(r.Progession),
+    duree: num(r.Duree_h_) || 0,
+    pere: toArray(r.Pere),
+    delegation: toArray(r.Delegation)
+  }));
+
+  const byId = {};
+  items.forEach(it => byId[it.id] = it);
+
+  const groups = {retard:[], jour:[]};
+  let sansDate = 0, terminesAuj = 0;
+
+  items.forEach(it=>{
+    if (it.termine){
+      if (it.termineDay === today) terminesAuj++;
+      return;
+    }
+    const ech = it.echDay, deb = it.debDay;
+    if (ech === null && deb === null){ sansDate++; return; }
+
+    if (ech !== null && ech < today){
+      // Échéance dépassée et non terminé → en retard
+      groups.retard.push(Object.assign({diff: Math.round((ech - today)/DAY)}, it));
+      return;
+    }
+    // Concerné par le jour J : J dans [Début, Échéance] (logique calendrier)
+    let concerned = false;
+    if (ech !== null && deb !== null) concerned = (deb <= today && today <= ech);
+    else if (ech !== null)            concerned = (ech === today);
+    else                              concerned = (deb <= today);
+    if (concerned){
+      groups.jour.push(Object.assign({
+        diff: ech !== null ? Math.round((ech - today)/DAY) : null
+      }, it));
+    }
+  });
+
+  // Tri par ordre d'avancement : progression croissante, puis échéance, puis id
+  const byAvancement = (a,b) =>
+    ((a.prog ?? 0) - (b.prog ?? 0)) ||
+    ((a.echDay ?? Infinity) - (b.echDay ?? Infinity)) ||
+    a.id - b.id;
+  groups.retard.sort(byAvancement);
+  groups.jour.sort(byAvancement);
+
+  return {groups, byId, today, sansDate, terminesAuj};
+}
+
+/* Fil d'Ariane « Projet › Tâche » via la colonne Pere. */
+function chainTxt(it, byId){
+  const parts = [];
+  const seen = new Set([it.id]);
+  let cur = it, guard = 0;
+  while (guard++ < 10){
+    const parents = (cur.pere || []).filter(p => byId[p] && !seen.has(p));
+    if (!parents.length) break;
+    const p = byId[parents[0]];
+    seen.add(p.id);
+    parts.unshift((p.cat.Icone || "") + " " + p.titre);
+    cur = p;
+  }
+  return parts.join(" › ");
+}
+
+/* ==========================================================================
+   Rendu
+   ========================================================================== */
+function whenTxt(it, groupKey, today){
+  if (groupKey === "retard"){
+    return "⚠ échéance " + fmtDateUTC.format(new Date(it.echDay*1000)) +
+      " · dépassé de " + (-it.diff) + " j";
+  }
+  if (it.echDay === today) return "📅 échéance aujourd'hui";
+  if (it.echDay === null)  return "▶ en cours depuis le " + fmtDateUTC.format(new Date(it.debDay*1000));
+  if (it.debDay === today) return "▶ débute aujourd'hui · échéance " +
+    fmtDateUTC.format(new Date(it.echDay*1000)) + " (dans " + it.diff + " j)";
+  return "▶ en cours · échéance " + fmtDateUTC.format(new Date(it.echDay*1000)) +
+    " (" + relLabel(it.diff) + ")";
+}
+
+function itemHtml(it, byId, color, groupKey, today){
+  const prog = it.termine ? 100 : Math.max(0, Math.min(100, Math.round((it.prog ?? 0) * 100)));
+  const chain = chainTxt(it, byId);
+  const deleg = it.delegation.map(id => DATA.interById[id]).filter(Boolean)
+    .map(p => '<span class="chip" title="' + esc(p.nom) + '">' + esc(p.initiales) + "</span>").join("");
+  const tip = [
+    (it.cat.Icone || "") + " " + it.titre,
+    it.echDay !== null ? "Échéance : " + fmtDateUTC.format(new Date(it.echDay*1000)) : "",
+    it.debDay !== null ? "Début : " + fmtDateUTC.format(new Date(it.debDay*1000)) : "",
+    "État : " + it.etat + (it.prog !== null ? " — " + prog + " %" : ""),
+    it.duree ? "Durée : " + fmtHours.format(it.duree) + " h" : "",
+    chain ? "Contexte : " + chain : "",
+    it.description ? "\n" + it.description.slice(0, 300) : "",
+    "✏️ Cliquer pour ouvrir la fiche et modifier l'élément"
+  ].filter(Boolean).join("\n");
+
+  return '<div class="item" data-open="' + it.id + '" style="--c:' + color + '" title="' + esc(tip) + '">' +
+    '<div class="top">' +
+      '<span class="icon">' + (it.cat.Icone || "•") + "</span>" +
+      '<span class="title">' + esc(it.titre) + "</span>" +
+      '<span class="badge" style="background:' + color + '">' + esc(it.etat) + "</span>" +
+    "</div>" +
+    '<div class="meta">' +
+      '<span class="when">' + esc(whenTxt(it, groupKey, today)) + "</span>" +
+      (it.prog !== null ?
+        '<span class="bar-prog" title="Progression ' + prog + ' %"><div style="width:' + prog + '%"></div></span>' +
+        "<span>" + prog + " %</span>" : "") +
+      (it.duree ? "<span>⏱ " + fmtHours.format(it.duree) + " h</span>" : "") +
+      (chain ? '<span class="chain">' + esc(chain) + "</span>" : "") +
+      (deleg ? '<span class="people">' + deleg + "</span>" : "") +
+    "</div>" +
+  "</div>";
+}
+
+function render(){
+  const {groups, byId, today, sansDate, terminesAuj} = classify();
+
+  periodEl.textContent = fmtDayFull.format(new Date(today*1000));
+
+  const totalHours = GROUPS.reduce((s,g) =>
+    s + groups[g.key].reduce((h,it) => h + (it.duree || 0), 0), 0);
+  summaryEl.innerHTML = GROUPS.map(g =>
+    '<span class="chip-sum" style="color:' + g.color + '">' + g.title + " " +
+    groups[g.key].length + "</span>").join("") +
+    (totalHours > 0 ? '<span class="chip-sum">⏱ ' + fmtHours.format(totalHours) + " h de charge</span>" : "");
+
+  let html = "";
+  let shown = 0;
+  GROUPS.forEach(g=>{
+    const list = groups[g.key];
+    if (!list.length) return;
+    shown += list.length;
+    const hours = list.reduce((h,it) => h + (it.duree || 0), 0);
+    html += '<div class="group" style="--c:' + g.color + '">' +
+      "<h2>" + g.title + ' <span class="count">' + list.length + "</span>" +
+      (hours > 0 ? '<span class="hours">⏱ ' + fmtHours.format(hours) + " h</span>" : "") +
+      "</h2>" +
+      list.map(it => itemHtml(it, byId, g.color, g.key, today)).join("") +
+    "</div>";
+  });
+
+  if (!shown){
+    html = '<div class="empty"><span class="big">✅</span>Rien de prévu aujourd\'hui :<br>' +
+      "aucun élément concerné par le " + fmtDateUTC.format(new Date(today*1000)) +
+      ", et aucun retard.</div>";
+  }
+
+  const notes = [];
+  if (terminesAuj) notes.push("✓ " + terminesAuj + " élément" + (terminesAuj>1?"s":"") + " terminé" + (terminesAuj>1?"s":"") + " aujourd'hui");
+  if (sansDate) notes.push(sansDate + " élément" + (sansDate>1?"s":"") + " sans date (non affiché" + (sansDate>1?"s":"") + ")");
+  if (notes.length) html += '<div class="footnote">' + esc(notes.join(" · ")) + "</div>";
+
+  contentEl.innerHTML = html;
+}
+
+/* ==========================================================================
+   Interactions
+   ========================================================================== */
+contentEl.addEventListener("click", ev=>{
+  const o = ev.target.closest("[data-open]");
+  if (o && !DEMO && window.grist){
+    openRecordEditor(Number(o.dataset.open));
+  }
+});
+
+/* Ouvre la fiche d'édition (équivalent barre Espace) : curseur puis commande
+   « viewAsCard » via la CommandAPI. Repli : le curseur reste positionné. */
+async function openRecordEditor(rowId){
+  try { await grist.setCursorPos({rowId}); }
+  catch(e){ console.warn("setCursorPos:", e); }
+  try {
+    if (grist.commandApi && typeof grist.commandApi.run === "function"){
+      await grist.commandApi.run("viewAsCard");
+    } else {
+      console.warn("CommandAPI non disponible sur cette version de Grist.");
+    }
+  } catch(e){ console.warn("Ouverture de la fiche impossible :", e); }
+}
+
+document.getElementById("refresh").addEventListener("click", load);
+window.addEventListener("focus", ()=>{ if (!DEMO) load(); });
+setInterval(()=>{ if (!DEMO) load(); }, 60000);
+
+load();
+</script>
+</body>
+</html>
