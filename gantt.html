@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gantt — semaine coulissante — Widget Grist</title>
+<style>
+  :root{
+    --bg:#f1f5f9; --card:#ffffff; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0;
+    --accent:#1d4ed8; --accent-soft:#dbeafe;
+    --st-nouveau:#16a34a; --st-nouveau-bg:#dcfce7;
+    --st-encours:#2563eb; --st-encours-bg:#dbeafe;
+    --st-attente:#d97706; --st-attente-bg:#fef3c7;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+       background:var(--bg);color:var(--ink);padding:24px 16px 48px}
+  .wrap{max-width:1500px;margin:0 auto}
+  header.top{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:18px}
+  h1{font-size:22px;letter-spacing:-.01em}
+  .sub{color:var(--muted);font-size:13px;margin-top:4px}
+  .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .controls{display:flex;gap:6px;align-items:center}
+  .btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:8px 14px;font-size:13px;cursor:pointer;font-weight:600;color:var(--ink)}
+  .btn:hover{background:#f8fafc}
+  .notice{display:none;background:#fef3c7;border:1px solid #f59e0b;color:#92400e;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:13px;line-height:1.5}
+  .notice.error{background:#fee2e2;border-color:#ef4444;color:#991b1b}
+  .t-id{font-weight:800;font-size:11px;color:var(--muted)}
+  .pill{font-size:10px;font-weight:700;border-radius:999px;padding:2px 8px;white-space:nowrap;background:#e2e8f0;color:var(--muted)}
+  .pill[data-st="Nouveau"]{background:var(--st-nouveau-bg);color:var(--st-nouveau)}
+  .pill[data-st="En cours (Attribué)"],.pill[data-st="En cours"]{background:var(--st-encours-bg);color:var(--st-encours)}
+  .pill[data-st="En attente"]{background:var(--st-attente-bg);color:var(--st-attente)}
+  .pill[data-st="A programmer"],.pill[data-st="À programmer"]{background:#e0e7ff;color:#4338ca}
+  .empty{color:var(--muted);font-size:12px;text-align:center;padding:18px 6px;font-style:italic}
+
+  /* ---------- Gantt ---------- */
+  .gantt{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  .g-head{display:flex;border-bottom:1px solid var(--line);background:#f8fafc}
+  .g-label-head{width:300px;flex-shrink:0;padding:9px 12px;font-weight:700;font-size:13px;border-right:1px solid var(--line)}
+  .g-days{flex:1;display:grid;grid-template-columns:repeat(7,1fr)}
+  .g-day{padding:6px 4px;text-align:center;font-size:11px;border-left:1px solid var(--line);color:var(--muted);text-transform:capitalize}
+  .g-day b{display:block;font-size:13px;color:var(--ink)}
+  .g-day.today{background:var(--accent-soft);color:var(--accent)}
+  .g-day.today b{color:var(--accent)}
+  .g-day.we{background:#f1f5f9}
+  .g-row{display:flex;border-bottom:1px solid var(--line);min-height:38px;align-items:stretch;cursor:pointer}
+  .g-row:hover{background:#f8fafc}
+  .g-row:last-child{border-bottom:0}
+  .g-label{width:300px;flex-shrink:0;padding:6px 12px;border-right:1px solid var(--line);font-size:12px;overflow:hidden;display:flex;flex-direction:column;justify-content:center}
+  .g-label .t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .g-label .m{color:var(--muted);font-size:10.5px;margin-top:3px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .g-track{flex:1;position:relative;min-height:38px}
+  .g-col{position:absolute;top:0;bottom:0;border-left:1px solid var(--line);pointer-events:none}
+  .g-col.we{background:#f8fafc}
+  .g-col.today{background:rgba(29,78,216,.07)}
+  .today-line{position:absolute;top:0;bottom:0;width:2px;background:#ef4444;opacity:.45;z-index:3;pointer-events:none}
+  .g-bar{position:absolute;top:9px;height:20px;border-radius:6px;background:var(--st-encours);color:#fff;font-size:10px;font-weight:700;
+         display:flex;align-items:center;gap:4px;padding:0 7px;overflow:hidden;white-space:nowrap;z-index:2;box-shadow:0 1px 2px rgba(0,0,0,.18)}
+  .g-bar.clos{background:var(--st-nouveau);opacity:.8}
+  .g-bar.attente{background:var(--st-attente)}
+  .g-bar.nouveau{background:#94a3b8}
+  .g-bar.programmer{background:#6366f1}
+  .g-bar.unknown{background:#64748b}
+  .g-ms{position:absolute;top:12px;width:14px;height:14px;transform:translateX(-50%) rotate(45deg);background:var(--st-encours);
+        border-radius:2px;z-index:2;box-shadow:0 1px 2px rgba(0,0,0,.18)}
+  .g-ms.clos{background:var(--st-nouveau);opacity:.8}
+  .g-ms.attente{background:var(--st-attente)}
+  .g-ms.nouveau{background:#94a3b8}
+  .g-ms.programmer{background:#6366f1}
+  .g-ms.unknown{background:#64748b}
+  .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin:12px 2px 0;align-items:center}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .dot{width:11px;height:11px;border-radius:3px;display:inline-block}
+  .ms-legend{width:10px;height:10px;transform:rotate(45deg);border-radius:2px;display:inline-block;background:var(--st-encours)}
+
+  /* ---------- Pop-up ---------- */
+  .overlay{position:fixed;inset:0;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center;z-index:50;padding:20px}
+  .modal{background:#fff;border-radius:16px;max-width:680px;width:100%;max-height:85vh;overflow:auto;box-shadow:0 20px 50px rgba(0,0,0,.3)}
+  .modal-head{display:flex;align-items:center;gap:8px;padding:14px 18px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#fff;z-index:2;flex-wrap:wrap}
+  .modal-body{padding:16px 18px 20px}
+  .x-btn{margin-left:auto;border:0;background:#f1f5f9;border-radius:8px;width:30px;height:30px;font-size:15px;cursor:pointer;color:var(--ink)}
+  .x-btn:hover{background:#e2e8f0}
+  .kv{display:grid;grid-template-columns:130px 1fr;gap:7px 14px;font-size:13px;margin-bottom:14px}
+  .kv dt{color:var(--muted);font-weight:600}
+  .kv dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+  .desc-box{white-space:pre-wrap;background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12.5px;line-height:1.55;max-height:240px;overflow:auto}
+  .sec-title{font-weight:700;font-size:12px;color:var(--muted);margin:14px 0 6px;text-transform:uppercase;letter-spacing:.04em}
+  footer{margin-top:18px;color:var(--muted);font-size:11.5px;line-height:1.6}
+  @media print{
+    body{background:#fff;padding:0}
+    .toolbar,.overlay,.legend{display:none}
+    .notice{display:none}
+    .gantt{border:0}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1 id="title">📊 Diagramme de Gantt — semaine coulissante</h1>
+      <div class="sub" id="subtitle">Connexion à Grist…</div>
+    </div>
+    <div class="toolbar">
+      <div class="controls">
+        <button class="btn" type="button" onclick="slideWindow(-1)" title="Reculer d’un jour">‹</button>
+        <button class="btn" type="button" onclick="recenterWindow()" title="Recentrer sur aujourd’hui">Aujourd’hui</button>
+        <button class="btn" type="button" onclick="slideWindow(1)" title="Avancer d’un jour">›</button>
+      </div>
+      <button class="btn" type="button" onclick="window.print()">Imprimer</button>
+    </div>
+  </header>
+  <div class="notice" id="notice"></div>
+  <div class="gantt" id="gantt"><div class="empty">Connexion à Grist…</div></div>
+  <div class="legend">
+    <span><i class="dot" style="background:var(--st-encours)"></i>En cours</span>
+    <span><i class="dot" style="background:var(--st-attente)"></i>En attente</span>
+    <span><i class="dot" style="background:#94a3b8"></i>Nouveau</span>
+    <span><i class="dot" style="background:#6366f1"></i>A programmer</span>
+    <span><i class="dot" style="background:var(--st-nouveau)"></i>Clos / Terminé (inclus)</span>
+    <span><i class="ms-legend"></i>date unique (jalon)</span>
+    <span>Cliquez sur une ligne pour ouvrir la fiche complète</span>
+  </div>
+  <div class="sub" id="gantt-note" style="margin-top:8px"></div>
+  <footer>
+    Widget personnalisé Grist — diagramme de Gantt sur une <b>semaine coulissante</b> de 7 jours (boutons ‹ › pour la faire glisser,
+    « Aujourd’hui » pour la recentrer). Les éléments <b>clos sont inclus</b> (barres vertes ✓).
+    Données lues <b>en direct</b> depuis la table sélectionnée — aucune donnée stockée dans ce widget.
+    <span id="updated"></span>
+  </footer>
+</div>
+
+<div class="overlay" id="overlay" onclick="if(event.target===this){closePopup();}">
+  <div class="modal" id="modal"></div>
+</div>
+
+<script>
+"use strict";
+/* ================= Utilitaires ================= */
+var JOURS = ['dimanche','lundi','mardi','mercredi','jeudi','vendredi','samedi'];
+var JOURS_COURT = ['dim','lun','mar','mer','jeu','ven','sam'];
+var MOIS = ['janvier','février','mars','avril','mai','juin','juillet','août','septembre','octobre','novembre','décembre'];
+
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function pad2(n){ return String(n).padStart(2,'0'); }
+function fmtShort(d){ return pad2(d.getDate())+'/'+pad2(d.getMonth()+1); }
+function fmtDT(d){ return fmtShort(d)+' à '+pad2(d.getHours())+'h'+pad2(d.getMinutes()); }
+function fmtLong(d){ return d.getDate()+' '+MOIS[d.getMonth()]+' '+d.getFullYear(); }
+function sameDay(a,b){ return a && b && a.getFullYear()===b.getFullYear() && a.getMonth()===b.getMonth() && a.getDate()===b.getDate(); }
+function addDays(d,n){ var x=new Date(d); x.setDate(x.getDate()+n); return x; }
+
+function parseWhen(v){
+  if (v == null || v === '') return null;
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+  if (typeof v === 'number'){
+    var ms = v > 1e11 ? v : v * 1000;
+    var d = new Date(ms);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  var s = String(v).trim();
+  if (!s) return null;
+  var m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2})[:h](\d{2}))?/);
+  if (m) return new Date(+m[1], +m[2]-1, +m[3], +(m[4]||0), +(m[5]||0));
+  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[ T](\d{1,2})[:h](\d{2}))?/);
+  if (m) return new Date(+m[3], +m[2]-1, +m[1], +(m[4]||0), +(m[5]||0));
+  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2})$/);
+  if (m) return new Date(2000 + +m[3], +m[2]-1, +m[1]);
+  var d2 = new Date(s);
+  return isNaN(d2.getTime()) ? null : d2;
+}
+
+/* ================= État ================= */
+var TICKETS = [];
+var MAPPINGS = {};
+var windowStart = null;   /* début de la fenêtre coulissante (7 jours) */
+var VISIBLE = [];         /* éléments affichés, dans l'ordre des lignes */
+var LAST_UPDATE = null;
+var dataReceived = false;
+var dataTimer = null;
+var DATA_TIMEOUT_MS = 4000;
+
+var STATUT_ORDER = ['Nouveau','A programmer','À programmer','En cours','En cours (Attribué)','En attente','Sans statut'];
+function statutRank(s){ var i = STATUT_ORDER.indexOf(s); return i === -1 ? 99 : i; }
+
+function defaultWindowStart(){
+  var d = new Date(); d.setHours(0,0,0,0);
+  d.setDate(d.getDate() - 3);   /* fenêtre par défaut : aujourd’hui-3 → aujourd’hui+3 */
+  return d;
+}
+function windowEnd(){ return addDays(windowStart, 7); }
+function slideWindow(delta){
+  if (!windowStart) windowStart = defaultWindowStart();
+  windowStart = addDays(windowStart, delta);
+  renderAll();
+}
+function recenterWindow(){ windowStart = defaultWindowStart(); renderAll(); }
+
+function windowOf(t){ return { start: t.tto || t.ttr, end: t.ttr || t.tto }; }
+
+/* Géométrie d'un élément dans la fenêtre : barre (2 dates) ou jalon (1 date) */
+function geom(t){
+  var ws = windowStart.getTime(), we = windowEnd().getTime();
+  if (t.tto && t.ttr){
+    var s = Math.min(t.tto.getTime(), t.ttr.getTime());
+    var e = Math.max(t.tto.getTime(), t.ttr.getTime());
+    if (e <= ws || s >= we) return { outside: true };
+    var cs = Math.max(s, ws), ce = Math.min(e, we);
+    return {
+      type: 'bar',
+      left: (cs - ws) / (we - ws) * 100,
+      width: Math.max((ce - cs) / (we - ws) * 100, 1.2)
+    };
+  }
+  var d = (t.ttr || t.tto);
+  if (!d) return null;                       /* sans date */
+  var time = d.getTime();
+  if (time < ws || time >= we) return { outside: true };
+  return { type: 'milestone', left: (time - ws) / (we - ws) * 100 };
+}
+
+function barClass(t){
+  if (t.clos) return 'clos';
+  var s = t.statut;
+  if (s === 'En attente') return 'attente';
+  if (s === 'Nouveau') return 'nouveau';
+  if (s === 'A programmer' || s === 'À programmer') return 'programmer';
+  if (s === 'En cours' || s === 'En cours (Attribué)') return 'encours';
+  return 'unknown';
+}
+
+/* ================= Normalisation Grist ================= */
+function pick(rec, mappings, logical){
+  var actual = (mappings && mappings[logical]) || logical;
+  var v = rec[actual];
+  if (v === undefined && actual !== logical) v = rec[logical];
+  return v;
+}
+function stripId(s){ return String(s == null ? '' : s).replace(/\s*\(\d+\)\s*$/, '').trim(); }
+function normTechs(v){
+  var arr;
+  if (Array.isArray(v)) arr = v.map(String);
+  else arr = String(v == null ? '' : v).split(/\r?\n/);
+  return arr.map(stripId).filter(function(s){ return s.length > 0; });
+}
+function normTicket(rec, mappings){
+  var g = function(logical){ return pick(rec, mappings, logical); };
+  var statutRaw = String(g('Statut') == null ? '' : g('Statut')).trim();
+  return {
+    id: String(g('ID') == null || g('ID') === '' ? (rec.id != null ? rec.id : '') : g('ID')),
+    titre: String(g('Titre') == null ? '' : g('Titre')).trim(),
+    statut: statutRaw || 'Sans statut',
+    clos: /^(clos|clôturé|cloturé|terminé|terminée|résolu|resolu|résolue|done|annulé|annulée)/i.test(statutRaw),
+    lieu: String(g('Lieu') == null ? '' : g('Lieu')).trim(),
+    techs: normTechs(g('Technicien')),
+    demandeur: stripId(g('Demandeur')),
+    tto: parseWhen(g('TTO')),
+    ttr: parseWhen(g('TTR')),
+    description: String(g('Description') == null ? '' : g('Description')),
+    raw: rec
+  };
+}
+
+/* ================= Rendu Gantt ================= */
+function renderAll(){
+  if (!windowStart) windowStart = defaultWindowStart();
+  var today = new Date(); today.setHours(0,0,0,0);
+  var ws = windowStart.getTime(), we = windowEnd().getTime();
+
+  var pairs = [], outside = 0, nodate = 0, closCount = 0;
+  TICKETS.forEach(function(t){
+    if (!t.titre) return;
+    var g = geom(t);
+    if (!g){ nodate++; return; }
+    if (g.outside){ outside++; return; }
+    pairs.push({ t: t, g: g });
+    if (t.clos) closCount++;
+  });
+  pairs.sort(function(a,b){
+    var ta = (a.t.tto || a.t.ttr) ? (a.t.tto || a.t.ttr).getTime() : Infinity;
+    var tb = (b.t.tto || b.t.ttr) ? (b.t.tto || b.t.ttr).getTime() : Infinity;
+    if (ta !== tb) return ta - tb;
+    var d = statutRank(a.t.statut) - statutRank(b.t.statut);
+    if (d) return d;
+    return a.t.id < b.t.id ? -1 : (a.t.id > b.t.id ? 1 : 0);
+  });
+  VISIBLE = pairs.map(function(p){ return p.t; });
+
+  var html = '';
+  /* en-tête des jours */
+  html += '<div class="g-head"><div class="g-label-head">Élément (' + pairs.length + ')</div><div class="g-days">';
+  for (var i = 0; i < 7; i++){
+    var d = addDays(windowStart, i);
+    var cls = 'g-day' + (sameDay(d, today) ? ' today' : '') + ((d.getDay() === 0 || d.getDay() === 6) ? ' we' : '');
+    html += '<div class="' + cls + '">' + JOURS_COURT[d.getDay()] + ' <b>' + d.getDate() + '</b></div>';
+  }
+  html += '</div></div>';
+
+  /* lignes */
+  pairs.forEach(function(p, idx){
+    var t = p.t, g = p.g, cls = barClass(t);
+    var dates = (t.tto && t.ttr) ? '<span>' + fmtShort(t.tto) + ' → ' + fmtShort(t.ttr) + '</span>'
+              : (t.ttr ? '<span>échéance ' + fmtShort(t.ttr) + '</span>'
+              : (t.tto ? '<span>début ' + fmtShort(t.tto) + '</span>' : ''));
+    var label = '<div class="g-label"><div class="t">' + esc(t.titre) + '</div>'
+      + '<div class="m"><span class="t-id">#' + esc(t.id) + '</span>'
+      + '<span class="pill" data-st="' + esc(t.statut) + '">' + esc(t.statut) + '</span>' + dates + '</div></div>';
+
+    var track = '<div class="g-track">';
+    for (var j = 0; j < 7; j++){
+      var dj = addDays(windowStart, j);
+      var ccls = 'g-col' + ((dj.getDay() === 0 || dj.getDay() === 6) ? ' we' : '') + (sameDay(dj, today) ? ' today' : '');
+      track += '<div class="' + ccls + '" style="left:' + (j * 100 / 7).toFixed(4) + '%;width:' + (100 / 7).toFixed(4) + '%"></div>';
+    }
+    if (today >= windowStart && today < windowEnd()){
+      track += '<div class="today-line" style="left:' + ((today.getTime() - ws) / (we - ws) * 100).toFixed(2) + '%"></div>';
+    }
+    if (g.type === 'bar'){
+      var tip = esc(t.titre) + ' — ' + (t.tto ? fmtDT(t.tto) : '?') + ' → ' + (t.ttr ? fmtDT(t.ttr) : '?');
+      track += '<div class="g-bar ' + cls + '" style="left:' + g.left.toFixed(2) + '%;width:' + g.width.toFixed(2) + '%" title="' + tip + '">'
+        + (t.clos ? '<span>✓</span>' : '') + esc(t.id) + '</div>';
+    } else {
+      var dm = t.ttr || t.tto;
+      track += '<div class="g-ms ' + cls + '" style="left:' + g.left.toFixed(2) + '%" title="' + esc(t.titre) + ' — ' + fmtDT(dm) + '"></div>';
+    }
+    track += '</div>';
+    html += '<div class="g-row" onclick="ganttOpen(' + idx + ')">' + label + track + '</div>';
+  });
+  if (!pairs.length) html += '<div class="empty">Aucun élément sur cette fenêtre.</div>';
+  document.getElementById('gantt').innerHTML = html;
+
+  /* sous-titre et notes */
+  var we6 = addDays(windowStart, 6);
+  document.getElementById('title').textContent = '📊 Diagramme de Gantt — semaine coulissante';
+  document.getElementById('subtitle').textContent = 'Fenêtre du ' + fmtLong(windowStart) + ' au ' + fmtLong(we6)
+    + ' · ' + pairs.length + ' élément' + (pairs.length > 1 ? 's' : '') + ' affiché' + (pairs.length > 1 ? 's' : '')
+    + ' (dont ' + closCount + ' clos) · ' + outside + ' hors fenêtre · ' + nodate + ' sans date'
+    + (LAST_UPDATE ? ' · maj ' + LAST_UPDATE : '');
+  document.getElementById('gantt-note').textContent =
+    (outside || nodate) ? (outside + ' élément(s) hors de la fenêtre · ' + nodate + ' sans date (non affichés) — utilisez ‹ › pour faire glisser la fenêtre') : '';
+  document.getElementById('updated').textContent = LAST_UPDATE ? 'Dernière réception : ' + LAST_UPDATE + '.' : '';
+
+  /* notice de configuration */
+  var open = TICKETS.filter(function(t){ return t.titre; });
+  var notices = [];
+  if (open.length && !open.some(function(t){ return t.tto || t.ttr; })){
+    notices.push('Aucune date détectée : mappez vos colonnes de dates sur « TTO » (début) et/ou « TTR » (échéance) dans les options du widget.');
+  }
+  var n = document.getElementById('notice');
+  if (notices.length && dataReceived){ n.style.display = 'block'; n.className = 'notice'; n.innerHTML = '⚠️ ' + notices.map(esc).join('<br>'); }
+  else if (dataReceived){ n.style.display = 'none'; n.innerHTML = ''; }
+}
+
+/* ================= Pop-up « toutes les informations » ================= */
+function fmtVal(v){
+  if (v == null || v === '') return null;
+  if (v instanceof Date) return fmtDT(v);
+  if (typeof v === 'boolean') return v ? 'Oui' : 'Non';
+  if (typeof v === 'number'){
+    var d = parseWhen(v);
+    if (d && d.getFullYear() >= 2000 && d.getFullYear() <= 2100) return fmtDT(d) + ' (valeur brute : ' + v + ')';
+    return String(v);
+  }
+  return String(v);
+}
+function openPopup(t){
+  var rev = {};
+  Object.keys(MAPPINGS).forEach(function(k){ rev[MAPPINGS[k]] = k; });
+  var shown = {};
+  ['Titre','Statut','TTO','TTR','ID','Lieu','Technicien','Demandeur','Description'].forEach(function(k){
+    if (MAPPINGS[k]) shown[MAPPINGS[k]] = true; else shown[k] = true;
+  });
+
+  var html = '<div class="modal-head"><span class="t-id">#' + esc(t.id) + '</span>'
+    + '<span class="pill" data-st="' + esc(t.statut) + '">' + esc(t.statut) + '</span>'
+    + (t.clos ? '<span class="pill" data-st="Nouveau">✓ clos</span>' : '')
+    + '<button class="x-btn" type="button" onclick="closePopup()" title="Fermer">✕</button></div>';
+  html += '<div class="modal-body"><h3 style="font-size:16px;margin-bottom:14px;line-height:1.4">' + esc(t.titre) + '</h3>';
+  html += '<dl class="kv">';
+  if (t.tto) html += '<dt>Début</dt><dd>' + fmtDT(t.tto) + '</dd>';
+  if (t.ttr) html += '<dt>Échéance</dt><dd>' + fmtDT(t.ttr) + '</dd>';
+  if (t.lieu) html += '<dt>Lieu</dt><dd>' + esc(t.lieu) + '</dd>';
+  if (t.techs.length) html += '<dt>Technicien(s)</dt><dd>' + esc(t.techs.join(', ')) + '</dd>';
+  if (t.demandeur) html += '<dt>Demandeur</dt><dd>' + esc(t.demandeur) + '</dd>';
+  html += '<dt>Statut</dt><dd>' + esc(t.statut) + (t.clos ? ' (élément clos)' : '') + '</dd>';
+  html += '</dl>';
+  if (t.description){
+    html += '<div class="sec-title">Description</div><div class="desc-box">' + esc(t.description) + '</div>';
+  }
+  var extra = [];
+  if (t.raw){
+    Object.keys(t.raw).forEach(function(k){
+      if (k === 'id' || shown[k]) return;
+      var v = fmtVal(t.raw[k]);
+      if (v == null) return;
+      extra.push('<dt>' + esc(rev[k] || k) + '</dt><dd>' + esc(v) + '</dd>');
+    });
+  }
+  if (extra.length){
+    html += '<div class="sec-title">Autres informations</div><dl class="kv">' + extra.join('') + '</dl>';
+  }
+  html += '</div>';
+  document.getElementById('modal').innerHTML = html;
+  document.getElementById('overlay').style.display = 'flex';
+}
+function closePopup(){ document.getElementById('overlay').style.display = 'none'; }
+function ganttOpen(i){ var t = VISIBLE[i]; if (t) openPopup(t); }
+
+/* ================= API Grist ================= */
+function showFatal(msg){
+  var n = document.getElementById('notice');
+  n.style.display = 'block';
+  n.className = 'notice error';
+  n.innerHTML = '⛔ ' + esc(msg);
+  document.getElementById('subtitle').textContent = 'Widget non connecté à Grist';
+  document.getElementById('gantt').innerHTML = '';
+}
+function onDataTimeout(){
+  if (dataReceived) return;
+  var n = document.getElementById('notice');
+  n.style.display = 'block';
+  n.className = 'notice';
+  n.innerHTML = '⏳ ' + esc('En attente des données Grist… Si ce message persiste, ouvrez ce widget dans Grist (Créateur de widget ou widget « Personnalisé ») en sélectionnant votre table.');
+}
+function startWidget(){
+  if (typeof grist === 'undefined' || !grist || typeof grist.ready !== 'function'){
+    showFatal('API Grist indisponible : ouvrez ce widget dans Grist (Créateur de widget ou widget « Personnalisé »).');
+    return;
+  }
+  grist.ready({
+    requiredAccess: 'read table',
+    columns: [
+      { name: 'Titre',      title: 'Titre du ticket',            optional: false },
+      { name: 'Statut',     title: 'Statut',                     optional: false },
+      { name: 'TTR',        title: 'Échéance (fin d’intervention)', optional: true },
+      { name: 'TTO',        title: 'Début d’intervention',       optional: true },
+      { name: 'ID',         title: 'N° de ticket',               optional: true },
+      { name: 'Lieu',       title: 'Lieu / site',                optional: true },
+      { name: 'Technicien', title: 'Technicien(s) assigné(s)',   optional: true },
+      { name: 'Demandeur',  title: 'Demandeur',                  optional: true },
+      { name: 'Description',title: 'Description complète',       optional: true }
+    ]
+  });
+  grist.onRecords(function(records, mappings){
+    dataReceived = true;
+    if (dataTimer) { clearTimeout(dataTimer); dataTimer = null; }
+    MAPPINGS = mappings || {};
+    TICKETS = (records || []).map(function(r){ return normTicket(r, MAPPINGS); });
+    var now = new Date();
+    LAST_UPDATE = pad2(now.getHours()) + ':' + pad2(now.getMinutes());
+    renderAll();
+  });
+  dataTimer = setTimeout(onDataTimeout, DATA_TIMEOUT_MS);
+}
+
+/* Charge l'API Grist : adresse relative d'abord (widget servi par Grist,
+   ex. Créateur de widget), puis URL absolue en repli (hébergement externe). */
+(function loadGristAPI(){
+  var s = document.createElement('script');
+  s.src = 'grist-plugin-api.js';
+  s.onload = function(){ startWidget(); };
+  s.onerror = function(){
+    var s2 = document.createElement('script');
+    s2.src = 'https://docs.getgrist.com/grist-plugin-api.js';
+    s2.onload = function(){ startWidget(); };
+    s2.onerror = function(){ showFatal('Impossible de charger l’API Grist (grist-plugin-api.js).'); };
+    document.head.appendChild(s2);
+  };
+  document.head.appendChild(s);
+})();
+
+document.addEventListener('keydown', function(e){ if (e.key === 'Escape') closePopup(); });
+</script>
+</body>
+</html>
