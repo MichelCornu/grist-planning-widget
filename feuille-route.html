@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Feuille de route — jour J — Widget Grist</title>
+<style>
+  :root{
+    --bg:#f1f5f9; --card:#ffffff; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0;
+    --accent:#1d4ed8; --accent-soft:#dbeafe;
+    --st-nouveau:#16a34a; --st-nouveau-bg:#dcfce7;
+    --st-encours:#2563eb; --st-encours-bg:#dbeafe;
+    --st-attente:#d97706; --st-attente-bg:#fef3c7;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+       background:var(--bg);color:var(--ink);padding:24px 16px 48px}
+  .wrap{max-width:1100px;margin:0 auto}
+  header.top{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:18px}
+  h1{font-size:22px;letter-spacing:-.01em}
+  .sub{color:var(--muted);font-size:13px;margin-top:4px}
+  .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .controls{display:flex;gap:6px;align-items:center}
+  .btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:8px 14px;font-size:13px;cursor:pointer;font-weight:600;color:var(--ink)}
+  .btn:hover{background:#f8fafc}
+  .notice{display:none;background:#fef3c7;border:1px solid #f59e0b;color:#92400e;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:13px;line-height:1.5}
+  .notice.error{background:#fee2e2;border-color:#ef4444;color:#991b1b}
+  .t-id{font-weight:800;font-size:11px;color:var(--muted)}
+  .pill{font-size:10px;font-weight:700;border-radius:999px;padding:2px 8px;white-space:nowrap;background:#e2e8f0;color:var(--muted)}
+  .pill[data-st="Nouveau"]{background:var(--st-nouveau-bg);color:var(--st-nouveau)}
+  .pill[data-st="En cours (Attribué)"],.pill[data-st="En cours"]{background:var(--st-encours-bg);color:var(--st-encours)}
+  .pill[data-st="En attente"]{background:var(--st-attente-bg);color:var(--st-attente)}
+  .pill[data-st="A programmer"],.pill[data-st="À programmer"]{background:#e0e7ff;color:#4338ca}
+  .count{background:#e2e8f0;color:var(--ink);font-size:11px;font-weight:700;border-radius:999px;padding:2px 8px;white-space:nowrap}
+
+  /* ---------- Feuille de route ---------- */
+  .sheet{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  .sec-head{padding:10px 14px;font-weight:700;font-size:13.5px;background:#f8fafc;border-bottom:1px solid var(--line);
+            display:flex;justify-content:space-between;align-items:center;gap:8px;text-transform:capitalize}
+  .sec-head.done{color:var(--st-nouveau)}
+  .r-row{display:flex;gap:14px;padding:11px 14px;border-bottom:1px solid var(--line);cursor:pointer;align-items:flex-start}
+  .r-row:hover{background:#f8fafc}
+  .r-row:last-child{border-bottom:0}
+  .r-time{width:170px;flex-shrink:0;font-weight:700;font-size:12.5px;color:var(--accent);padding-top:2px;line-height:1.4}
+  .r-time.done{color:var(--st-nouveau)}
+  .r-main{flex:1;min-width:0}
+  .r-title{font-weight:650;font-size:13.5px;line-height:1.35;overflow-wrap:anywhere}
+  .r-meta{color:var(--muted);font-size:11.5px;margin-top:4px;display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+  .r-badge{flex-shrink:0;font-size:10.5px;font-weight:700;color:var(--st-attente);background:var(--st-attente-bg);
+           border-radius:6px;padding:3px 8px;white-space:nowrap;margin-top:2px}
+  .r-badge.ok{color:var(--st-nouveau);background:var(--st-nouveau-bg)}
+  .r-empty{padding:16px 14px;color:var(--muted);font-size:12.5px;font-style:italic;text-align:center}
+
+  /* ---------- Pop-up ---------- */
+  .overlay{position:fixed;inset:0;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center;z-index:50;padding:20px}
+  .modal{background:#fff;border-radius:16px;max-width:680px;width:100%;max-height:85vh;overflow:auto;box-shadow:0 20px 50px rgba(0,0,0,.3)}
+  .modal-head{display:flex;align-items:center;gap:8px;padding:14px 18px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#fff;z-index:2;flex-wrap:wrap}
+  .modal-body{padding:16px 18px 20px}
+  .x-btn{margin-left:auto;border:0;background:#f1f5f9;border-radius:8px;width:30px;height:30px;font-size:15px;cursor:pointer;color:var(--ink)}
+  .x-btn:hover{background:#e2e8f0}
+  .kv{display:grid;grid-template-columns:130px 1fr;gap:7px 14px;font-size:13px;margin-bottom:14px}
+  .kv dt{color:var(--muted);font-weight:600}
+  .kv dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+  .desc-box{white-space:pre-wrap;background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12.5px;line-height:1.55;max-height:240px;overflow:auto}
+  .sec-title{font-weight:700;font-size:12px;color:var(--muted);margin:14px 0 6px;text-transform:uppercase;letter-spacing:.04em}
+  footer{margin-top:18px;color:var(--muted);font-size:11.5px;line-height:1.6}
+  @media print{
+    body{background:#fff;padding:0}
+    .toolbar,.notice,.overlay{display:none}
+    .sheet{border:0;border-radius:0}
+    .r-row{break-inside:avoid;padding:8px 10px}
+    .sec-head{background:#fff;border-top:2px solid #000}
+    footer{display:none}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1 id="title">🗺️ Feuille de route — jour J</h1>
+      <div class="sub" id="subtitle">Connexion à Grist…</div>
+    </div>
+    <div class="toolbar">
+      <div class="controls">
+        <button class="btn" type="button" onclick="slideDay(-1)" title="Jour précédent">‹</button>
+        <button class="btn" type="button" onclick="recenterDay()" title="Revenir à aujourd’hui">Aujourd’hui</button>
+        <button class="btn" type="button" onclick="slideDay(1)" title="Jour suivant">›</button>
+      </div>
+      <button class="btn" type="button" onclick="window.print()">Imprimer</button>
+    </div>
+  </header>
+  <div class="notice" id="notice"></div>
+  <div class="sheet" id="sheet"><div class="r-empty">Connexion à Grist…</div></div>
+  <div class="sub" id="route-note" style="margin-top:8px"></div>
+  <footer>
+    Widget personnalisé Grist — <b>feuille de route du jour J</b> : interventions du jour en liste chronologique
+    (horaires, lieu, techniciens), éléments terminés inclus (✓), badge « échéance aujourd’hui ».
+    Boutons ‹ › pour changer de jour, « Aujourd’hui » pour revenir au jour J.
+    Cliquez sur une ligne pour ouvrir la fiche complète. Mise en page optimisée pour l’impression.
+    Données lues <b>en direct</b> depuis la table sélectionnée — aucune donnée stockée dans ce widget.
+    <span id="updated"></span>
+  </footer>
+</div>
+
+<div class="overlay" id="overlay" onclick="if(event.target===this){closePopup();}">
+  <div class="modal" id="modal"></div>
+</div>
+
+<script>
+"use strict";
+/* ================= Utilitaires ================= */
+var JOURS = ['dimanche','lundi','mardi','mercredi','jeudi','vendredi','samedi'];
+var MOIS = ['janvier','février','mars','avril','mai','juin','juillet','août','septembre','octobre','novembre','décembre'];
+
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function pad2(n){ return String(n).padStart(2,'0'); }
+function fmtShort(d){ return pad2(d.getDate())+'/'+pad2(d.getMonth()+1); }
+function fmtDT(d){ return fmtShort(d)+' à '+pad2(d.getHours())+'h'+pad2(d.getMinutes()); }
+function fmtLong(d){ return d.getDate()+' '+MOIS[d.getMonth()]+' '+d.getFullYear(); }
+function heure(d){ return pad2(d.getHours())+'h'+pad2(d.getMinutes()); }
+function sameDay(a,b){ return a && b && a.getFullYear()===b.getFullYear() && a.getMonth()===b.getMonth() && a.getDate()===b.getDate(); }
+function addDays(d,n){ var x=new Date(d); x.setDate(x.getDate()+n); return x; }
+
+function parseWhen(v){
+  if (v == null || v === '') return null;
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+  if (typeof v === 'number'){
+    var ms = v > 1e11 ? v : v * 1000;
+    var d = new Date(ms);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  var s = String(v).trim();
+  if (!s) return null;
+  var m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2})[:h](\d{2}))?/);
+  if (m) return new Date(+m[1], +m[2]-1, +m[3], +(m[4]||0), +(m[5]||0));
+  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[ T](\d{1,2})[:h](\d{2}))?/);
+  if (m) return new Date(+m[3], +m[2]-1, +m[1], +(m[4]||0), +(m[5]||0));
+  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2})$/);
+  if (m) return new Date(2000 + +m[3], +m[2]-1, +m[1]);
+  var d2 = new Date(s);
+  return isNaN(d2.getTime()) ? null : d2;
+}
+
+/* ================= État ================= */
+var TICKETS = [];
+var MAPPINGS = {};
+var dayJ = null;          /* le « jour J » affiché (00:00) */
+var VISIBLE = [];         /* lignes affichées : à réaliser puis terminés */
+var LAST_UPDATE = null;
+var dataReceived = false;
+var dataTimer = null;
+var DATA_TIMEOUT_MS = 4000;
+
+var STATUT_ORDER = ['Nouveau','A programmer','À programmer','En cours','En cours (Attribué)','En attente','Sans statut'];
+function statutRank(s){ var i = STATUT_ORDER.indexOf(s); return i === -1 ? 99 : i; }
+
+function defaultDay(){ var d = new Date(); d.setHours(0,0,0,0); return d; }
+function dayEnd(){ return addDays(dayJ, 1); }
+function slideDay(delta){ if (!dayJ) dayJ = defaultDay(); dayJ = addDays(dayJ, delta); renderAll(); }
+function recenterDay(){ dayJ = defaultDay(); renderAll(); }
+
+function windowOf(t){ return { start: t.tto || t.ttr, end: t.ttr || t.tto }; }
+function coversDay(t){
+  var w = windowOf(t);
+  if (!w.start || !w.end) return false;
+  return w.start < dayEnd() && w.end >= dayJ;
+}
+
+/* Libellé horaire de la ligne, relatif au jour J */
+function slotLabel(t){
+  var s = t.tto, e = t.ttr, d0 = dayJ.getTime(), d1 = dayEnd().getTime();
+  if (!s && !e) return '';
+  if (!s) return sameDay(e, dayJ) ? 'échéance ' + heure(e) : 'échéance ' + fmtShort(e) + ' ' + heure(e);
+  if (!e) return sameDay(s, dayJ) ? 'début ' + heure(s) : 'début ' + fmtShort(s) + ' ' + heure(s);
+  var sIn = s.getTime() >= d0 && s.getTime() < d1;
+  var eIn = e.getTime() >= d0 && e.getTime() < d1;
+  if (!sIn && !eIn) return 'Journée entière';
+  var a = sIn ? heure(s) : 'depuis le ' + fmtShort(s);
+  var b = eIn ? heure(e) : 'jusqu’au ' + fmtShort(e);
+  return a + ' → ' + b;
+}
+
+/* ================= Normalisation Grist ================= */
+function pick(rec, mappings, logical){
+  var actual = (mappings && mappings[logical]) || logical;
+  var v = rec[actual];
+  if (v === undefined && actual !== logical) v = rec[logical];
+  return v;
+}
+function stripId(s){ return String(s == null ? '' : s).replace(/\s*\(\d+\)\s*$/, '').trim(); }
+function normTechs(v){
+  var arr;
+  if (Array.isArray(v)) arr = v.map(String);
+  else arr = String(v == null ? '' : v).split(/\r?\n/);
+  return arr.map(stripId).filter(function(s){ return s.length > 0; });
+}
+function normTicket(rec, mappings){
+  var g = function(logical){ return pick(rec, mappings, logical); };
+  var statutRaw = String(g('Statut') == null ? '' : g('Statut')).trim();
+  return {
+    id: String(g('ID') == null || g('ID') === '' ? (rec.id != null ? rec.id : '') : g('ID')),
+    titre: String(g('Titre') == null ? '' : g('Titre')).trim(),
+    statut: statutRaw || 'Sans statut',
+    clos: /^(clos|clôturé|cloturé|terminé|terminée|résolu|resolu|résolue|done|annulé|annulée)/i.test(statutRaw),
+    lieu: String(g('Lieu') == null ? '' : g('Lieu')).trim(),
+    techs: normTechs(g('Technicien')),
+    demandeur: stripId(g('Demandeur')),
+    tto: parseWhen(g('TTO')),
+    ttr: parseWhen(g('TTR')),
+    description: String(g('Description') == null ? '' : g('Description')),
+    raw: rec
+  };
+}
+
+/* ================= Rendu ================= */
+function rowHTML(t, idx, done){
+  var badge = '';
+  if (!done && t.ttr && sameDay(t.ttr, dayJ)) badge = '<div class="r-badge">⏰ échéance aujourd’hui</div>';
+  if (done && t.ttr && sameDay(t.ttr, dayJ)) badge = '<div class="r-badge ok">✓ fait aujourd’hui</div>';
+  var meta = '<span class="t-id">#' + esc(t.id) + '</span>'
+    + '<span class="pill" data-st="' + esc(t.statut) + '">' + esc(t.statut) + '</span>'
+    + (t.lieu ? '<span>📍 ' + esc(t.lieu) + '</span>' : '')
+    + (t.techs.length ? '<span>👤 ' + esc(t.techs.join(', ')) + '</span>' : '')
+    + (t.demandeur ? '<span>✉️ ' + esc(t.demandeur) + '</span>' : '');
+  return '<div class="r-row" onclick="routeOpen(' + idx + ')">'
+    + '<div class="r-time' + (done ? ' done' : '') + '">' + esc(slotLabel(t)) + (done ? ' ✓' : '') + '</div>'
+    + '<div class="r-main"><div class="r-title">' + esc(t.titre) + '</div><div class="r-meta">' + meta + '</div></div>'
+    + badge + '</div>';
+}
+
+function renderAll(){
+  if (!dayJ) dayJ = defaultDay();
+  var d0 = dayJ.getTime();
+  var all = TICKETS.filter(function(t){ return t.titre; });
+  var aFaire = [], faits = [], hors = 0, sansDate = 0;
+  all.forEach(function(t){
+    var w = windowOf(t);
+    if (!w.start && !w.end){ sansDate++; return; }
+    if (!coversDay(t)){ hors++; return; }
+    (t.clos ? faits : aFaire).push(t);
+  });
+  aFaire.sort(function(a,b){
+    var wa = windowOf(a), wb = windowOf(b);
+    var ka = Math.max(wa.start.getTime(), d0), kb = Math.max(wb.start.getTime(), d0);
+    if (ka !== kb) return ka - kb;
+    var r = statutRank(a.statut) - statutRank(b.statut);
+    if (r) return r;
+    return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0);
+  });
+  faits.sort(function(a,b){
+    var ea = (a.ttr || a.tto).getTime(), eb = (b.ttr || b.tto).getTime();
+    return ea - eb;
+  });
+  VISIBLE = aFaire.concat(faits);
+
+  document.getElementById('title').textContent = '🗺️ Feuille de route — ' + JOURS[dayJ.getDay()] + ' ' + fmtLong(dayJ);
+  document.getElementById('subtitle').textContent = aFaire.length + ' à réaliser · ' + faits.length + ' terminé' + (faits.length > 1 ? 's' : '')
+    + ' · ' + hors + ' hors du jour · ' + sansDate + ' sans date' + (LAST_UPDATE ? ' · maj ' + LAST_UPDATE : '');
+
+  var html = '<div class="sec-head"><span>✅ À réaliser — ' + JOURS[dayJ.getDay()] + ' ' + fmtLong(dayJ) + '</span><span class="count">' + aFaire.length + '</span></div>';
+  if (!aFaire.length) html += '<div class="r-empty">Rien à réaliser ce jour.</div>';
+  aFaire.forEach(function(t, i){ html += rowHTML(t, i, false); });
+  html += '<div class="sec-head done"><span>✓ Déjà terminés</span><span class="count">' + faits.length + '</span></div>';
+  if (!faits.length) html += '<div class="r-empty">Aucun élément terminé sur ce jour.</div>';
+  faits.forEach(function(t, i){ html += rowHTML(t, aFaire.length + i, true); });
+  document.getElementById('sheet').innerHTML = html;
+
+  document.getElementById('route-note').textContent = (hors || sansDate)
+    ? (hors + ' élément(s) hors du jour J · ' + sansDate + ' sans date — utilisez ‹ › pour changer de jour') : '';
+  document.getElementById('updated').textContent = LAST_UPDATE ? 'Dernière réception : ' + LAST_UPDATE + '.' : '';
+
+  var notices = [];
+  if (all.length && !all.some(function(t){ return t.tto || t.ttr; })){
+    notices.push('Aucune date détectée : mappez vos colonnes de dates sur « TTO » (début) et/ou « TTR » (échéance) dans les options du widget.');
+  }
+  var n = document.getElementById('notice');
+  if (notices.length && dataReceived){ n.style.display = 'block'; n.className = 'notice'; n.innerHTML = '⚠️ ' + notices.map(esc).join('<br>'); }
+  else if (dataReceived){ n.style.display = 'none'; n.innerHTML = ''; }
+}
+
+/* ================= Pop-up « toutes les informations » ================= */
+function fmtVal(v){
+  if (v == null || v === '') return null;
+  if (v instanceof Date) return fmtDT(v);
+  if (typeof v === 'boolean') return v ? 'Oui' : 'Non';
+  if (typeof v === 'number'){
+    var d = parseWhen(v);
+    if (d && d.getFullYear() >= 2000 && d.getFullYear() <= 2100) return fmtDT(d) + ' (valeur brute : ' + v + ')';
+    return String(v);
+  }
+  return String(v);
+}
+function openPopup(t){
+  var rev = {};
+  Object.keys(MAPPINGS).forEach(function(k){ rev[MAPPINGS[k]] = k; });
+  var shown = {};
+  ['Titre','Statut','TTO','TTR','ID','Lieu','Technicien','Demandeur','Description'].forEach(function(k){
+    if (MAPPINGS[k]) shown[MAPPINGS[k]] = true; else shown[k] = true;
+  });
+  var html = '<div class="modal-head"><span class="t-id">#' + esc(t.id) + '</span>'
+    + '<span class="pill" data-st="' + esc(t.statut) + '">' + esc(t.statut) + '</span>'
+    + (t.clos ? '<span class="pill" data-st="Nouveau">✓ clos</span>' : '')
+    + '<button class="x-btn" type="button" onclick="closePopup()" title="Fermer">✕</button></div>';
+  html += '<div class="modal-body"><h3 style="font-size:16px;margin-bottom:14px;line-height:1.4">' + esc(t.titre) + '</h3>';
+  html += '<dl class="kv">';
+  if (t.tto) html += '<dt>Début</dt><dd>' + fmtDT(t.tto) + '</dd>';
+  if (t.ttr) html += '<dt>Échéance</dt><dd>' + fmtDT(t.ttr) + '</dd>';
+  if (t.lieu) html += '<dt>Lieu</dt><dd>' + esc(t.lieu) + '</dd>';
+  if (t.techs.length) html += '<dt>Technicien(s)</dt><dd>' + esc(t.techs.join(', ')) + '</dd>';
+  if (t.demandeur) html += '<dt>Demandeur</dt><dd>' + esc(t.demandeur) + '</dd>';
+  html += '<dt>Statut</dt><dd>' + esc(t.statut) + (t.clos ? ' (élément clos)' : '') + '</dd>';
+  html += '</dl>';
+  if (t.description){
+    html += '<div class="sec-title">Description</div><div class="desc-box">' + esc(t.description) + '</div>';
+  }
+  var extra = [];
+  if (t.raw){
+    Object.keys(t.raw).forEach(function(k){
+      if (k === 'id' || shown[k]) return;
+      var v = fmtVal(t.raw[k]);
+      if (v == null) return;
+      extra.push('<dt>' + esc(rev[k] || k) + '</dt><dd>' + esc(v) + '</dd>');
+    });
+  }
+  if (extra.length){
+    html += '<div class="sec-title">Autres informations</div><dl class="kv">' + extra.join('') + '</dl>';
+  }
+  html += '</div>';
+  document.getElementById('modal').innerHTML = html;
+  document.getElementById('overlay').style.display = 'flex';
+}
+function closePopup(){ document.getElementById('overlay').style.display = 'none'; }
+function routeOpen(i){ var t = VISIBLE[i]; if (t) openPopup(t); }
+
+/* ================= API Grist ================= */
+function showFatal(msg){
+  var n = document.getElementById('notice');
+  n.style.display = 'block';
+  n.className = 'notice error';
+  n.innerHTML = '⛔ ' + esc(msg);
+  document.getElementById('subtitle').textContent = 'Widget non connecté à Grist';
+  document.getElementById('sheet').innerHTML = '';
+}
+function onDataTimeout(){
+  if (dataReceived) return;
+  var n = document.getElementById('notice');
+  n.style.display = 'block';
+  n.className = 'notice';
+  n.innerHTML = '⏳ ' + esc('En attente des données Grist… Si ce message persiste, ouvrez ce widget dans Grist (Créateur de widget ou widget « Personnalisé ») en sélectionnant votre table.');
+}
+function startWidget(){
+  if (typeof grist === 'undefined' || !grist || typeof grist.ready !== 'function'){
+    showFatal('API Grist indisponible : ouvrez ce widget dans Grist (Créateur de widget ou widget « Personnalisé »).');
+    return;
+  }
+  grist.ready({
+    requiredAccess: 'read table',
+    columns: [
+      { name: 'Titre',      title: 'Titre du ticket',            optional: false },
+      { name: 'Statut',     title: 'Statut',                     optional: false },
+      { name: 'TTR',        title: 'Échéance (fin d’intervention)', optional: true },
+      { name: 'TTO',        title: 'Début d’intervention',       optional: true },
+      { name: 'ID',         title: 'N° de ticket',               optional: true },
+      { name: 'Lieu',       title: 'Lieu / site',                optional: true },
+      { name: 'Technicien', title: 'Technicien(s) assigné(s)',   optional: true },
+      { name: 'Demandeur',  title: 'Demandeur',                  optional: true },
+      { name: 'Description',title: 'Description complète',       optional: true }
+    ]
+  });
+  grist.onRecords(function(records, mappings){
+    dataReceived = true;
+    if (dataTimer) { clearTimeout(dataTimer); dataTimer = null; }
+    MAPPINGS = mappings || {};
+    TICKETS = (records || []).map(function(r){ return normTicket(r, MAPPINGS); });
+    var now = new Date();
+    LAST_UPDATE = pad2(now.getHours()) + ':' + pad2(now.getMinutes());
+    renderAll();
+  });
+  dataTimer = setTimeout(onDataTimeout, DATA_TIMEOUT_MS);
+}
+
+/* Charge l'API Grist : adresse relative d'abord (widget servi par Grist,
+   ex. Créateur de widget), puis URL absolue en repli (hébergement externe). */
+(function loadGristAPI(){
+  var s = document.createElement('script');
+  s.src = 'grist-plugin-api.js';
+  s.onload = function(){ startWidget(); };
+  s.onerror = function(){
+    var s2 = document.createElement('script');
+    s2.src = 'https://docs.getgrist.com/grist-plugin-api.js';
+    s2.onload = function(){ startWidget(); };
+    s2.onerror = function(){ showFatal('Impossible de charger l’API Grist (grist-plugin-api.js).'); };
+    document.head.appendChild(s2);
+  };
+  document.head.appendChild(s);
+})();
+
+document.addEventListener('keydown', function(e){ if (e.key === 'Escape') closePopup(); });
+</script>
+</body>
+</html>
