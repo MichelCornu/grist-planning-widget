@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Planning hebdomadaire — Widget Grist</title>
+<script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
+<style>
+  :root{
+    --bg:#f1f5f9; --card:#ffffff; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0;
+    --accent:#1d4ed8; --accent-soft:#dbeafe;
+    --st-nouveau:#16a34a; --st-nouveau-bg:#dcfce7;
+    --st-encours:#2563eb; --st-encours-bg:#dbeafe;
+    --st-attente:#d97706; --st-attente-bg:#fef3c7;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+       background:var(--bg);color:var(--ink);padding:24px 16px 48px}
+  .wrap{max-width:1500px;margin:0 auto}
+  header.top{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:18px}
+  h1{font-size:22px;letter-spacing:-.01em}
+  .sub{color:var(--muted);font-size:13px;margin-top:4px}
+  .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .seg{display:inline-flex;background:#e2e8f0;border-radius:10px;padding:3px;gap:2px}
+  .seg button{border:0;background:transparent;padding:7px 12px;border-radius:8px;font-size:13px;cursor:pointer;color:var(--muted);font-weight:600}
+  .seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+  .btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:8px 14px;font-size:13px;cursor:pointer;font-weight:600;color:var(--ink)}
+  .btn:hover{background:#f8fafc}
+  .notice{display:none;background:#fef3c7;border:1px solid #f59e0b;color:#92400e;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:13px;line-height:1.5}
+  .notice.error{background:#fee2e2;border-color:#ef4444;color:#991b1b}
+  .week{display:grid;grid-template-columns:repeat(7,minmax(150px,1fr));gap:10px;align-items:start;overflow-x:auto;padding-bottom:6px}
+  .day{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;min-height:180px;display:flex;flex-direction:column}
+  .day.today{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .day.weekend{background:#f8fafc}
+  .day-head{padding:10px 12px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:6px}
+  .day-name{font-weight:700;font-size:14px;text-transform:capitalize}
+  .day-date{color:var(--muted);font-size:12px;margin-top:1px}
+  .count{background:#e2e8f0;color:var(--ink);font-size:11px;font-weight:700;border-radius:999px;padding:2px 8px;white-space:nowrap}
+  .day.today .count{background:var(--accent);color:#fff}
+  .today-badge{display:inline-block;background:var(--accent-soft);color:var(--accent);font-size:10px;font-weight:700;border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:middle;text-transform:uppercase;letter-spacing:.04em}
+  .day-body{padding:10px;display:flex;flex-direction:column;gap:8px;flex:1}
+  .empty{color:var(--muted);font-size:12px;text-align:center;padding:18px 6px;font-style:italic}
+  .ticket{border:1px solid var(--line);border-left:4px solid var(--st-encours);border-radius:10px;padding:9px 10px;background:#fff;font-size:12.5px}
+  .ticket[data-st="Nouveau"]{border-left-color:var(--st-nouveau)}
+  .ticket[data-st="En attente"]{border-left-color:var(--st-attente)}
+  .ticket[data-st="En cours"]{border-left-color:var(--st-encours)}
+  .ticket[data-st="A programmer"],.ticket[data-st="À programmer"]{border-left-color:#6366f1}
+  .t-top{display:flex;justify-content:space-between;gap:6px;align-items:center;margin-bottom:4px}
+  .t-id{font-weight:800;font-size:11px;color:var(--muted)}
+  .pill{font-size:10px;font-weight:700;border-radius:999px;padding:2px 8px;white-space:nowrap;background:#e2e8f0;color:var(--muted)}
+  .pill[data-st="En cours"]{background:var(--st-encours-bg);color:var(--st-encours)}
+  .pill[data-st="A programmer"],.pill[data-st="À programmer"]{background:#e0e7ff;color:#4338ca}
+  .pill[data-st="Nouveau"]{background:var(--st-nouveau-bg);color:var(--st-nouveau)}
+  .pill[data-st="En cours (Attribué)"]{background:var(--st-encours-bg);color:var(--st-encours)}
+  .pill[data-st="En attente"]{background:var(--st-attente-bg);color:var(--st-attente)}
+  .pill[data-st="Sans statut"]{background:#e2e8f0;color:var(--muted)}
+  .t-title{font-weight:650;line-height:1.35;margin-bottom:5px;overflow-wrap:anywhere}
+  .t-meta{color:var(--muted);font-size:11.5px;line-height:1.55}
+  .t-meta b{color:#334155;font-weight:600}
+  .t-when{margin-top:5px;font-size:11.5px;font-weight:600;color:var(--accent);background:var(--accent-soft);border-radius:6px;padding:3px 7px;display:inline-block}
+  details.desc{margin-top:6px}
+  details.desc summary{cursor:pointer;color:var(--muted);font-size:11px;font-weight:600;list-style:none}
+  details.desc summary::-webkit-details-marker{display:none}
+  details.desc summary::before{content:"▸ ";font-size:10px}
+  details.desc[open] summary::before{content:"▾ "}
+  details.desc p{margin-top:5px;white-space:pre-wrap;font-size:11.5px;color:#334155;line-height:1.5;max-height:220px;overflow:auto;background:#f8fafc;border-radius:6px;padding:7px}
+  .bystatus{margin-top:22px}
+  .bystatus h2{font-size:15px;margin:0 0 10px}
+  .bystatus h2 .hint{color:var(--muted);font-size:12px;font-weight:400}
+  .status-cols{display:grid;gap:10px;align-items:start;overflow-x:auto;padding-bottom:6px}
+  .st-col{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px;min-width:0}
+  .st-head{display:flex;align-items:center;gap:8px;margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid var(--line);cursor:pointer;list-style:none;user-select:none}
+  .st-head::-webkit-details-marker{display:none}
+  .st-head::before{content:"▸";color:var(--muted);font-size:11px}
+  .st-col[open] > .st-head::before{content:"▾"}
+  .st-head .count{margin-left:auto}
+  .st-head:hover{opacity:.75}
+  .st-col:not([open]){padding:8px 10px}
+  .st-col:not([open]) .st-head{margin-bottom:0;padding-bottom:0;border-bottom:0}
+  .st-item{border:1px solid var(--line);border-radius:8px;padding:7px 9px;margin-bottom:6px;font-size:12px;background:#fbfdff}
+  .st-item:last-child{margin-bottom:0}
+  .st-item .t-title{font-size:12px;margin-bottom:3px}
+  .st-meta{color:var(--muted);font-size:11px;line-height:1.5;overflow-wrap:anywhere}
+  .st-when{display:inline-block;margin-top:4px;font-size:10.5px;font-weight:600;color:var(--accent);background:var(--accent-soft);border-radius:6px;padding:2px 6px}
+  .st-nodate{color:var(--muted);font-style:italic;font-size:11px;margin-top:3px}
+  footer{margin-top:18px;color:var(--muted);font-size:11.5px;line-height:1.6}
+  @media print{
+    body{background:#fff;padding:0}
+    .toolbar{display:none}
+    .week{grid-template-columns:repeat(7,1fr);gap:6px;overflow:visible}
+    .day{break-inside:avoid}
+    details.desc{display:none}
+    .bystatus{display:none}
+    .notice{display:none}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1 id="title">🗓️ Planning de la semaine</h1>
+      <div class="sub" id="subtitle">Connexion à Grist…</div>
+    </div>
+    <div class="toolbar">
+      <div class="seg" role="group" aria-label="Mode d'affichage">
+        <button id="mode-echeance" class="on" type="button">Par échéance</button>
+        <button id="mode-periode" type="button">Sur toute la période</button>
+      </div>
+      <button class="btn" type="button" onclick="window.print()">Imprimer</button>
+    </div>
+  </header>
+  <div class="notice" id="notice"></div>
+  <main class="week" id="week"><div class="empty" style="grid-column:1/-1">Connexion à Grist…</div></main>
+  <section class="bystatus">
+    <h2 id="status-title"></h2>
+    <div class="status-cols" id="status-cols"></div>
+  </section>
+  <footer>
+    Widget personnalisé Grist — les tickets sont lus <b>en direct</b> depuis la table sélectionnée de votre document
+    (aucune donnée n'est stockée dans ce widget). Semaine calculée automatiquement à chaque ouverture.
+    <span id="updated"></span>
+  </footer>
+</div>
+<script>
+"use strict";
+/* ================= Utilitaires ================= */
+var JOURS = ['dimanche','lundi','mardi','mercredi','jeudi','vendredi','samedi'];
+var MOIS = ['janvier','février','mars','avril','mai','juin','juillet','août','septembre','octobre','novembre','décembre'];
+
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function pad2(n){ return String(n).padStart(2,'0'); }
+function fmtShort(d){ return pad2(d.getDate())+'/'+pad2(d.getMonth()+1); }
+function fmtDT(d){ return fmtShort(d)+' à '+pad2(d.getHours())+'h'+pad2(d.getMinutes()); }
+function sameDay(a,b){ return a && b && a.getFullYear()===b.getFullYear() && a.getMonth()===b.getMonth() && a.getDate()===b.getDate(); }
+function addDays(d,n){ var x=new Date(d); x.setDate(x.getDate()+n); return x; }
+function startOfWeek(d){
+  var x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  var day = (x.getDay() + 6) % 7; /* lundi = 0 */
+  x.setDate(x.getDate() - day);
+  return x;
+}
+
+/* Parse une date arrivant de Grist : nombre (secondes ou ms epoch), Date, ou texte
+   (ISO « AAAA-MM-JJ », « JJ-MM-AAAA HH:MM », « JJ/MM/AAAA », etc.) */
+function parseWhen(v){
+  if (v == null || v === '') return null;
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+  if (typeof v === 'number'){
+    var ms = v > 1e11 ? v : v * 1000;
+    var d = new Date(ms);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  var s = String(v).trim();
+  if (!s) return null;
+  var m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2})[:h](\d{2}))?/);
+  if (m) return new Date(+m[1], +m[2]-1, +m[3], +(m[4]||0), +(m[5]||0));
+  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[ T](\d{1,2})[:h](\d{2}))?/);
+  if (m) return new Date(+m[3], +m[2]-1, +m[1], +(m[4]||0), +(m[5]||0));
+  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2})$/);
+  if (m) return new Date(2000 + +m[3], +m[2]-1, +m[1]);
+  var d2 = new Date(s);
+  return isNaN(d2.getTime()) ? null : d2;
+}
+
+/* ================= État ================= */
+var MODE = 'echeance';
+var TICKETS = [];      /* tickets normalisés reçus de Grist */
+var WEEK = null;       /* {start, days[7]} semaine courante */
+var LAST_UPDATE = null;
+
+function computeWeek(){
+  var s = startOfWeek(new Date());
+  var days = [];
+  for (var i = 0; i < 7; i++) days.push(addDays(s, i));
+  return { start: s, days: days };
+}
+function weekEnd(){ var e = addDays(WEEK.start, 6); e.setHours(23,59,59,999); return e; }
+function windowOf(t){
+  return { start: t.tto || t.ttr, end: t.ttr || t.tto };
+}
+function inWeek(t){
+  var w = windowOf(t);
+  if (!w.start || !w.end) return false;
+  return w.start <= weekEnd() && w.end >= WEEK.start;
+}
+function ticketsForDay(t, day){
+  var w = windowOf(t);
+  if (!w.start && !w.end) return false;
+  if (MODE === 'echeance'){
+    var key = null;
+    if (t.ttr && t.ttr >= WEEK.start && t.ttr < addDays(WEEK.start,7)) key = t.ttr;
+    else if (t.tto && t.tto >= WEEK.start && t.tto < addDays(WEEK.start,7)) key = t.tto;
+    if (key) return sameDay(key, day);
+    if (w.start && w.end && w.start < WEEK.start && w.end >= addDays(WEEK.start,7)) return sameDay(day, WEEK.start);
+    return false;
+  }
+  var s = w.start < WEEK.start ? WEEK.start : w.start;
+  var e = w.end >= addDays(WEEK.start,7) ? addDays(WEEK.start,6) : w.end;
+  var d0 = new Date(day); d0.setHours(0,0,0,0);
+  var ss = new Date(s); ss.setHours(0,0,0,0);
+  var ee = new Date(e); ee.setHours(0,0,0,0);
+  return d0 >= ss && d0 <= ee;
+}
+
+/* ================= Tri par état ================= */
+var STATUT_ORDER = ['Nouveau','A programmer','À programmer','En cours','En cours (Attribué)','En attente','Sans statut'];
+function statutRank(s){ var i = STATUT_ORDER.indexOf(s); return i === -1 ? 99 : i; }
+function sortTickets(list){
+  return list.slice().sort(function(a,b){
+    var d = statutRank(a.statut) - statutRank(b.statut);
+    if (d) return d;
+    var ta = (a.ttr || a.tto) ? (a.ttr || a.tto).getTime() : Infinity;
+    var tb = (b.ttr || b.tto) ? (b.ttr || b.tto).getTime() : Infinity;
+    if (ta !== tb) return ta - tb;
+    return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0);
+  });
+}
+
+/* ================= Normalisation des enregistrements Grist ================= */
+function pick(rec, mappings, logical){
+  var actual = (mappings && mappings[logical]) || logical;
+  var v = rec[actual];
+  if (v === undefined && actual !== logical) v = rec[logical];
+  return v;
+}
+function stripId(s){ return String(s == null ? '' : s).replace(/\s*\(\d+\)\s*$/, '').trim(); }
+function normTechs(v){
+  var arr;
+  if (Array.isArray(v)) arr = v.map(String);
+  else arr = String(v == null ? '' : v).split(/\r?\n/);
+  return arr.map(stripId).filter(function(s){ return s.length > 0; });
+}
+function normTicket(rec, mappings){
+  var g = function(logical){ return pick(rec, mappings, logical); };
+  var statutRaw = String(g('Statut') == null ? '' : g('Statut')).trim();
+  return {
+    id: String(g('ID') == null || g('ID') === '' ? (rec.id != null ? rec.id : '') : g('ID')),
+    titre: String(g('Titre') == null ? '' : g('Titre')).trim(),
+    statut: statutRaw || 'Sans statut',
+    clos: /^(clos|clôturé|cloturé|terminé|terminée|résolu|resolu|résolue|done|annulé|annulée)/i.test(statutRaw),
+    lieu: String(g('Lieu') == null ? '' : g('Lieu')).trim(),
+    techs: normTechs(g('Technicien')),
+    demandeur: stripId(g('Demandeur')),
+    tto: parseWhen(g('TTO')),
+    ttr: parseWhen(g('TTR')),
+    description: String(g('Description') == null ? '' : g('Description'))
+  };
+}
+
+/* ================= Rendu ================= */
+function cardHTML(t, day){
+  var w = windowOf(t);
+  var when = '';
+  if (MODE === 'echeance'){
+    if (t.ttr && sameDay(t.ttr, day)) when = '⏰ Échéance : ' + fmtDT(t.ttr);
+    else if (t.tto && sameDay(t.tto, day)) when = '▶ Début : ' + fmtDT(t.tto) + (t.ttr ? ' · échéance ' + fmtDT(t.ttr) : '');
+    else when = '⏰ Échéance : ' + fmtDT(t.ttr || t.tto);
+  } else {
+    when = '📅 Du ' + fmtDT(w.start) + ' au ' + fmtDT(w.end);
+  }
+  var techs = t.techs.length ? '<div>👤 <b>' + t.techs.map(esc).join('</b>, <b>') + '</b></div>' : '';
+  var lieu = t.lieu ? '<div>📍 ' + esc(t.lieu) + '</div>' : '';
+  var dem = t.demandeur ? '<div>✉️ Demandeur : ' + esc(t.demandeur) + '</div>' : '';
+  var desc = t.description ? '<details class="desc"><summary>Description</summary><p>' + esc(t.description) + '</p></details>' : '';
+  return '<div class="ticket" data-st="' + esc(t.statut) + '">'
+    + '<div class="t-top"><span class="t-id">#' + esc(t.id) + '</span><span class="pill" data-st="' + esc(t.statut) + '">' + esc(t.statut) + '</span></div>'
+    + '<div class="t-title">' + esc(t.titre) + '</div>'
+    + '<div class="t-meta">' + lieu + techs + dem + '</div>'
+    + '<div class="t-when">' + esc(when) + '</div>'
+    + desc
+    + '</div>';
+}
+
+function renderWeek(weekTickets){
+  var week = document.getElementById('week');
+  week.innerHTML = '';
+  var today = new Date();
+  WEEK.days.forEach(function(day){
+    var list = sortTickets(weekTickets.filter(function(t){ return ticketsForDay(t, day); }));
+    var isToday = sameDay(day, today);
+    var isWE = day.getDay() === 0 || day.getDay() === 6;
+    var el = document.createElement('section');
+    el.className = 'day' + (isToday ? ' today' : '') + (isWE ? ' weekend' : '');
+    el.innerHTML = '<div class="day-head"><div><div class="day-name">' + JOURS[day.getDay()] + (isToday ? '<span class="today-badge">Aujourd’hui</span>' : '') + '</div>'
+      + '<div class="day-date">' + day.getDate() + ' ' + MOIS[day.getMonth()] + ' ' + day.getFullYear() + '</div></div>'
+      + '<span class="count">' + list.length + ' ticket' + (list.length > 1 ? 's' : '') + '</span></div>'
+      + '<div class="day-body">' + (list.length ? list.map(function(t){ return cardHTML(t, day); }).join('') : '<div class="empty">Aucun ticket planifié</div>') + '</div>';
+    week.appendChild(el);
+  });
+}
+
+function renderStatus(horsPlanning){
+  var groups = {};
+  horsPlanning.forEach(function(t){ (groups[t.statut] = groups[t.statut] || []).push(t); });
+  var statuses = STATUT_ORDER.filter(function(s){ return groups[s]; })
+    .concat(Object.keys(groups).filter(function(s){ return STATUT_ORDER.indexOf(s) === -1; }));
+  document.getElementById('status-title').innerHTML = '📋 Tickets non clos par statut — ' + horsPlanning.length
+    + ' ticket' + (horsPlanning.length > 1 ? 's' : '')
+    + ' <span class="hint">(hors tickets du planning · cliquez sur un état pour déplier sa liste)</span>';
+  var cols = document.getElementById('status-cols');
+  cols.style.gridTemplateColumns = 'repeat(' + Math.max(statuses.length,1) + ', minmax(250px,1fr))';
+  if (!statuses.length){
+    cols.innerHTML = '<div class="empty">Aucun ticket non clos hors planning.</div>';
+    return;
+  }
+  cols.innerHTML = statuses.map(function(st){
+    var list = groups[st].slice().sort(function(a,b){
+      var ta = (a.ttr || a.tto) ? (a.ttr || a.tto).getTime() : Infinity;
+      var tb = (b.ttr || b.tto) ? (b.ttr || b.tto).getTime() : Infinity;
+      if (ta !== tb) return ta - tb;
+      return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0);
+    });
+    var items = list.map(function(t){
+      var w = windowOf(t);
+      var techs = t.techs.length ? '<div class="st-meta">👤 ' + esc(t.techs.join(', ')) + '</div>' : '';
+      var lieu = t.lieu ? '<div class="st-meta">📍 ' + esc(t.lieu) + '</div>' : '';
+      var desc = t.description ? '<details class="desc"><summary>Description</summary><p>' + esc(t.description) + '</p></details>' : '';
+      var when;
+      if (w.start && w.end) when = '<span class="st-when">' + esc('📅 Du ' + fmtDT(w.start) + ' au ' + fmtDT(w.end)) + '</span>';
+      else when = '<div class="st-nodate">Sans date planifiée</div>';
+      return '<div class="st-item"><div class="t-top"><span class="t-id">#' + esc(t.id) + '</span></div>'
+        + '<div class="t-title">' + esc(t.titre) + '</div>' + techs + lieu + when + desc + '</div>';
+    }).join('');
+    return '<details class="st-col"><summary class="st-head"><span class="pill" data-st="' + esc(st) + '">' + esc(st) + '</span>'
+      + '<span class="count">' + list.length + '</span></summary><div class="st-items">' + items + '</div></details>';
+  }).join('');
+}
+
+function renderAll(){
+  if (!WEEK) WEEK = computeWeek();
+  var open = TICKETS.filter(function(t){ return !t.clos && t.titre; });
+  var weekTickets = open.filter(inWeek);
+  var weekSet = new Set(weekTickets);
+  var hors = open.filter(function(t){ return !weekSet.has(t); });
+
+  var s = WEEK.start, e = addDays(s, 6);
+  document.getElementById('title').textContent = '🗓️ Planning de la semaine — du ' + JOURS[s.getDay()] + ' ' + s.getDate() + ' ' + MOIS[s.getMonth()]
+    + ' au ' + JOURS[e.getDay()] + ' ' + e.getDate() + ' ' + MOIS[e.getMonth()] + ' ' + e.getFullYear();
+  document.getElementById('subtitle').textContent = weekTickets.length + ' ticket' + (weekTickets.length > 1 ? 's' : '')
+    + ' à réaliser cette semaine · ' + open.length + ' tickets non clos au total'
+    + (LAST_UPDATE ? ' · données Grist reçues à ' + LAST_UPDATE : '');
+
+  renderWeek(weekTickets);
+  renderStatus(hors);
+
+  var notices = [];
+  if (open.length && !open.some(function(t){ return t.tto || t.ttr; })){
+    notices.push('Aucune date d’intervention détectée : dans les options du widget Grist, mappez vos colonnes de dates sur « TTO » (début) et/ou « TTR » (échéance).');
+  }
+  if (!open.length && TICKETS.length){
+    notices.push('Aucun ticket ouvert trouvé : vérifiez le mappage des colonnes « Titre » et « Statut » dans les options du widget.');
+  }
+  var n = document.getElementById('notice');
+  if (notices.length){ n.style.display = 'block'; n.className = 'notice'; n.innerHTML = '⚠️ ' + notices.map(esc).join('<br>'); }
+  else { n.style.display = 'none'; n.innerHTML = ''; }
+
+  document.getElementById('updated').textContent = LAST_UPDATE ? 'Dernière réception : ' + LAST_UPDATE + '.' : '';
+}
+
+/* ================= API Grist ================= */
+function showFatal(msg){
+  var n = document.getElementById('notice');
+  n.style.display = 'block';
+  n.className = 'notice error';
+  n.innerHTML = '⛔ ' + esc(msg);
+  document.getElementById('subtitle').textContent = 'Widget non connecté à Grist';
+  document.getElementById('week').innerHTML = '';
+}
+
+function boot(){
+  if (typeof grist === 'undefined' || !grist || typeof grist.ready !== 'function'){
+    showFatal('Ce widget doit être ouvert à l’intérieur de Grist (widget « Personnalisé »). Ouvert directement dans un navigateur, il ne peut pas lire les données de votre document.');
+    return;
+  }
+  grist.ready({
+    requiredAccess: 'read table',
+    columns: [
+      { name: 'Titre',      title: 'Titre du ticket',            optional: false },
+      { name: 'Statut',     title: 'Statut',                     optional: false },
+      { name: 'TTR',        title: 'Échéance (fin d’intervention)', optional: true },
+      { name: 'TTO',        title: 'Début d’intervention',       optional: true },
+      { name: 'ID',         title: 'N° de ticket',               optional: true },
+      { name: 'Lieu',       title: 'Lieu / site',                optional: true },
+      { name: 'Technicien', title: 'Technicien(s) assigné(s)',   optional: true },
+      { name: 'Demandeur',  title: 'Demandeur',                  optional: true },
+      { name: 'Description',title: 'Description complète',       optional: true }
+    ]
+  });
+  grist.onRecords(function(records, mappings){
+    TICKETS = (records || []).map(function(r){ return normTicket(r, mappings || {}); });
+    WEEK = computeWeek();
+    var now = new Date();
+    LAST_UPDATE = pad2(now.getHours()) + ':' + pad2(now.getMinutes());
+    renderAll();
+  });
+}
+
+document.getElementById('mode-echeance').addEventListener('click', function(){ MODE = 'echeance'; setSeg(); renderAll(); });
+document.getElementById('mode-periode').addEventListener('click', function(){ MODE = 'periode'; setSeg(); renderAll(); });
+function setSeg(){
+  document.getElementById('mode-echeance').classList.toggle('on', MODE === 'echeance');
+  document.getElementById('mode-periode').classList.toggle('on', MODE === 'periode');
+}
+boot();
+</script>
+</body>
+</html>
